@@ -16,7 +16,7 @@ Files: `course/platform/apps/templates/wave0-foundations.yaml` (`keycloak-operat
 | 0 | `keycloak-operator` | kustomize remote base `github.com/keycloak/keycloak-k8s-resources/kubernetes?ref=<version>`, namespace `keycloak`. Prune off, `Delete=false`: removing the CRDs removes Keycloak and its realm objects |
 | 1 | `sso-secrets` | Sync hook Job `sso-secrets` (`components/sso`): writes every generated secret, only what is missing. Prune off: the output is not in Git |
 | 2 | `postgres` | CNPG Cluster `keycloak-pg`, Secret `keycloak-pg-app` (`cnpg-postgres`) |
-| 5 | `keycloak` | the `Keycloak` CR and the `KeycloakRealmImport`. Wave 5, beside `substrate`: it needs only waves 1 and 2 and takes about 45 s to start, so the Substrate waves 3 and 4 do not wait for it; what needs it (the oauth2-proxies) is in waves 6 and 7 |
+| 5 | `keycloak` | the `Keycloak` CR, the `KeycloakRealmImport` and the PostSync Job `keycloak-realm-settings` (rule 1). Wave 5, beside `substrate`: it needs only waves 1 and 2 and takes about 45 s to start, so the Substrate waves 3 and 4 do not wait for it; what needs it (the oauth2-proxies) is in waves 6 and 7 |
 
 **Keycloak CR:** one instance, database `keycloak-pg-rw`, `http.httpEnabled: true`, `hostname.hostname: http://keycloak.localhost:8080`, `hostname.backchannelDynamic: true`, `proxy.headers: xforwarded`, no ingress of its own (the route is in `components/ingress`). Service for pods: `keycloak-service.keycloak.svc:8080`.
 
@@ -45,7 +45,7 @@ Files: `course/platform/apps/templates/wave0-foundations.yaml` (`keycloak-operat
 
 ## Rules that bite
 
-1. **The realm is imported once.** `KeycloakRealmImport` never updates an existing realm. Editing `realm.yaml` changes nothing on a running cluster; day-2 changes need `keycloak-config-cli`, which is **not built**. Say so in any lab that touches the realm.
+1. **The realm is imported once.** `KeycloakRealmImport` never updates an existing realm. Editing `realm.yaml` changes nothing on a running cluster; day-2 changes need `keycloak-config-cli`, which is **not built**. Say so in any lab that touches the realm. **Two settings are the exception:** the PostSync Job `keycloak-realm-settings` (`components/keycloak/templates/realm-settings.yaml`) switches `bruteForceProtected` on when it is off, and creates the client `langfuse` when it is missing and Langfuse is the trace store. They were added to `realm.yaml` after the first installs, so an older realm lacks them. The Job changes nothing else and leaves an existing client as it is. Its script and the client are in a tracked ConfigMap: a hook alone is not compared, so only a change there (a new script, or the trace store changed to Langfuse) starts the sync that runs the Job. The client is written twice, in `realm.yaml` and in `realm-settings.yaml`: change both.
 2. **The operator needs all CRDs of its release**. Use the upstream kustomization, never a hand-picked list.
 3. **The Keycloak version is written twice:** the `?ref=` in `components/keycloak-operator/kustomization.yaml` and `keycloak.version` in the lock file. Change both together.
 4. **No pod uses a `*.localhost` URL**. Browser endpoints are public, token and key endpoints are the Service; `backchannelDynamic: true` makes Keycloak answer both with the same public issuer. No CoreDNS change and no `/etc/hosts` entry.
@@ -64,6 +64,7 @@ None of these was recorded in a dry run; each is `inferred` from the files above
 - **`invalid_client` or "Invalid client credentials":** the client secret in the realm and in the consumer's Secret differ. The realm keeps the value from its first import; the fix on a learner cluster is a fresh cluster, not a new secret.
 - **`Invalid parameter: redirect_uri`:** the URL the app sends is not in the client's `redirectUris` (host, port or path differs).
 - **`keycloak` Application `Progressing` for minutes:** Keycloak is starting (requests 768Mi) or `keycloak-pg` is not healthy. `kubectl -n keycloak get keycloak keycloak -o jsonpath='{.status.conditions}'`.
+- **`client_not_found` at the Langfuse sign-in, or the install test's `5b-realm-bruteforce` fails:** the realm is older than the setting. `kubectl -n keycloak logs job/keycloak-realm-settings` says what the Job found and did; it runs only with a sync of `keycloak`, and a sync of selected resources skips hooks.
 - **`sso-secrets` Job forbidden on a Secret:** the namespace is not in `$namespaces`.
 
 ## How to verify

@@ -1,5 +1,11 @@
 # Set by the app-of-apps from platform-lock.json.
 realm: platform
+# The image of the realm-settings Job (curl and jq). Set by the app-of-apps from platform-lock.json.
+toolsImage: ""
+# The realm-settings Job adds the client "langfuse" to a realm that lacks it. The app-of-apps switches
+# this on when Langfuse is the trace store.
+langfuseClient:
+  enabled: false
 # What the browser calls. Pods call the Service instead (http://keycloak-service.keycloak.svc:8080);
 # Keycloak answers both with the same issuer (hostname.backchannelDynamic).
 publicUrl: http://keycloak.localhost:8080

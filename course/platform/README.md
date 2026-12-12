@@ -240,7 +240,7 @@ What follows the provider:
 - **The tool server.** An Agent names the RemoteMCPServer `phoenix` or `langfuse` under `tools`. `agent-builder` gets the read-only tools of the chosen store and reads the traces of a Session with them. With `tempo` no agent can read traces.
 - **Phoenix has no sign-in here**, and its MCP server has tools that delete traces and projects. The entry point listens on `127.0.0.1` only, and agents reach the MCP server only through the gateway with a virtual key. Give an agent of your own a list of tool names, as `agent-builder` has, not the whole server.
 
-**Changing the provider on a running Platform** starts the new store empty; traces are not copied. ArgoCD removes the old store's Applications. Left behind are the database `langfuse-pg` and the volumes of ClickHouse and its Keeper. Before you go back to `langfuse`, delete those two volumes, or ClickHouse does not start ("Not authenticated"):
+**Changing the provider on a running Platform** starts the new store empty; traces are not copied. ArgoCD removes the old store's Applications. **Leaving Phoenix deletes its volume: its traces, evaluators, datasets and prompts are gone for good**, and going back to `phoenix` starts an empty Phoenix. The same holds for Tempo's traces. Left behind when you leave Langfuse are the database `langfuse-pg` and the volumes of ClickHouse and its Keeper. Before you go back to `langfuse`, delete those two volumes, or ClickHouse does not start ("Not authenticated"):
 
 ```bash
 kubectl delete pvc -n langfuse clickhouse-storage-volume-langfuse-clickhouse-0-0-0 clickhouse-storage-volume-langfuse-keeper-0-0

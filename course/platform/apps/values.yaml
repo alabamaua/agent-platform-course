@@ -51,8 +51,10 @@ tailscale:
 #   langfuse: Langfuse (ADR-0006) with its ClickHouse, Valkey, PostgreSQL and bucket, at
 #             http://langfuse.localhost:<port>, sign-in through Keycloak. The largest. Only with it do the
 #             agents have a tool that reads traces (Langfuse's MCP server).
-# Changing the provider on a running Platform removes the old store's Applications. Volumes and databases
-# of the old store are left behind (prune is off for them); traces are not copied.
+# Changing the provider on a running Platform removes the old store's Applications, and nothing is copied
+# to the new store. Leaving Phoenix or Tempo deletes its volume: the traces and, in Phoenix, the evaluators,
+# datasets and prompts are gone for good. Leaving Langfuse keeps its volumes and its database (prune is off
+# for them), unused.
 observability:
   provider: phoenix
   phoenix:
