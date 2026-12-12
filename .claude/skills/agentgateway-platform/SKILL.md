@@ -59,7 +59,7 @@ Status of the three parts below: `observed` 2026-12-11 from scratch, install tes
 9. **A cross-namespace `backendRef` needs a ReferenceGrant in the target namespace.** The tracing policy is the one case today.
 10. **Two Platform clusters cannot run on one machine:** both need host port 8080, and the port is part of every issuer and redirect URL.
 11. **One credential per origin for an agent**: kagent marks an Agent `Compatible=False`, "conflicting credentials for http://...:80 header authorization", when its ModelConfig key and an MCP server's header are different Secrets on the same scheme, host and port. That is why MCP has its own listener port, and why every RemoteMCPServer behind the gateway uses the same `mcp-bearer`.
-12. **Everything on `agentgateway-proxy` needs a virtual key**, also a `curl` from a lab or a new route you add. Without one the answer is HTTP 401 from the gateway, before any provider is called.
+12. **Everything on `agentgateway-proxy` needs a virtual key**, also a `curl` from a lab or a new route you add. Without one the answer is HTTP 401 from the gateway, before any provider is called. The clients with a key of their own are listed in the `sso-secrets` Job (`components/sso`): `default`, one per provider, `claude`, `mcp`, `langfuse` and, since 2026-12-12, `phoenix` (Phoenix's model provider at the gateway; its copy is the Secret `observability/phoenix-llm-provider`). A new client is a new name in that list; the Job runs only when the `sso-secrets` Application syncs.
 13. **The `sso-secrets` Job is a hook: a change to its script runs only when that Application syncs.** On an existing cluster trigger a sync of `sso-secrets` after changing the list of clients.
 
 ## Known failures

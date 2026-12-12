@@ -255,6 +255,25 @@ curl -sG http://tempo.localhost:8080/api/search --data-urlencode 'q={ name = "PO
 curl -s http://tempo.localhost:8080/api/traces/<traceID> | jq '[.batches[].scopeSpans[].spans[].name]'
 ```
 
+### Оцінювання у Phoenix: `evals-agent`
+
+([запис]), на наявному кластері, не з нуля: агент створив три code evaluators і два LLM judges, і всі п'ять оцінили нові ходи. Не перевірено: evaluator із target SESSION, встановлення з нуля, WSL, Linux, Codespace.
+
+Коли сховищем traces є `phoenix`, Platform також готує все потрібне для оцінювання:
+
+- **Проєкт називається `kagent`.** OTel Collector записує кожен span у проєкт Phoenix `kagent`, названий за namespace, у якому живуть агенти (`observability.phoenix.project` в `apps/values.yaml`). Відкрийте `http://phoenix.localhost:8080/projects`.
+- **Phoenix може викликати моделі.** Custom provider з назвою `agentgateway` (Phoenix: Settings, AI Providers) спрямовує playground Phoenix і LLM judges через agentgateway, з власним virtual key Phoenix. Його список моделей це типова модель і модель кожного додаткового провайдера. Він створюється як код, так само як підключення Langfuse: ConfigMap із запитом і Job, який надсилає його до API Phoenix після кожного sync (`components/agents/templates/phoenix-llm-provider.yaml`). Phoenix не зберігає жодного ключа провайдера.
+- **`evals-agent` налаштовує оцінювання.** Попросіть його в kagent UI, наприклад: "Add an LLM judge named answers-question: does the reply answer the user's last message, labels yes and no." Він дивиться на справжні spans, пропонує оцінювання, чекає на ваше «так», створює його через tool server Phoenix і повідомляє, що зміг перевірити. Він створює два види: code evaluator (функція Python у sandbox Phoenix) і LLM judge (prompt на моделі провайдера `agentgateway`).
+
+Що варто знати:
+
+- Оцінювання оцінює **нові** ходи, зазвичай протягом хвилини, і записує оцінку на span фінальної відповіді агента. Її видно у Phoenix на цьому span, у розділі Annotations.
+- Judge коштує один виклик моделі на кожну оцінену відповідь. `task health` і `task test-agents` надсилають хід кожному Agent, тож кожен judge оцінює і їх.
+- Агент не має жодного tool, що видаляє. Він може вимкнути оцінювання; видалити його можна в UI Phoenix.
+- **Session зберігає ту ревізію агента, з якою її почали.** Після зміни Agent (новий tool, новий prompt) почніть новий чат: відкрита Session далі працює зі старими tools.
+
+Вимкнути можна через `agents.phoenixLlmProvider.enabled: false` в `apps/values.yaml` (провайдер і агент ідуть разом).
+
 ## Необов'язково: pi-go Harness
 
 ([запис]): Agent `pi-go` став Ready і відповів на хід. Не перевірено: використання агентом його MCP tools, WSL, Linux, Codespace. Жоден Day цього не потребує.

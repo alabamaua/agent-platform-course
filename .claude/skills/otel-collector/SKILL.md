@@ -48,6 +48,20 @@ Verify the store: `curl -s 'http://phoenix.localhost:8080/v1/projects/default/se
 
 Who sends today: the kagent controller and every agent runtime (`config.telemetry.traces` and `config.runtimeDefaults.telemetry.traces`, gRPC to 4317), and agentgateway (`AgentgatewayPolicy` `tracing`, gRPC to 4317).
 
+## Phoenix: the project, the model provider and evaluations (2026-12-12)
+
+- **Project `kagent`.** Phoenix files a span under the project named by the resource attribute `openinference.project.name`, and under `default` without it. No sender sets it, so the collector does, for every sender: the processor `resource/phoenix-project` (only with `phoenix`) upserts it with `observability.phoenix.project` (`apps/values.yaml`, default `kagent`, the agents' namespace). It must be the same for every sender, because the spans of one trace come from kagent, the agent runtimes and agentgateway. The install test and the prompts of `agent-builder` and `evals-agent` get the same value (`traces.project`). Spans stored before the change stay in `default`.
+- **Model provider.** `components/agents/templates/phoenix-llm-provider.yaml` (Application `agents`, only with `phoenix` and `agents.phoenixLlmProvider.enabled`): a ConfigMap and a PostSync Job that calls Phoenix's GraphQL API (`/graphql`, no auth here) and creates or patches the custom provider `agentgateway`: OpenAI SDK, `CHAT_COMPLETIONS`, base URL of the gateway, API key = the virtual key `phoenix` (Secret `observability/phoenix-llm-provider`, from the `sso-secrets` Job). Phoenix has no declarative object for a provider. Test it: the MCP tool `createChatCompletion` with the model `custom:<provider id>:<model name>`.
+- **How Phoenix evaluates**: an *evaluator* is a definition (code or llm) and scores nothing; a *project evaluator* attaches it to a project with a target (`SPAN`, `TRACE`, `SESSION`), a filter and a sampling rate, and Phoenix then scores new data and writes an annotation named after the project evaluator. An annotation configuration is only for people annotating in the UI.
+- **What bit, none of it visible in the tool schemas:**
+  1. A code evaluator needs `sandbox_config_id` (`getSandboxConfigs`; `default-monty-python` worked) and a top-level `def evaluate(output=None, input=None, metadata=None)`; any other function name is refused with a 422 that says so.
+  2. An LLM evaluator's prompt version must have `tools`: one function named exactly like the output config, with a `label` enum and an `explanation`. Without it the evaluator is created, scores nothing, and only Phoenix's log says `Evaluator prompts require tools`. LLM evaluators take only `CATEGORICAL` outputs.
+  3. The root span of a kagent turn's trace is a gRPC span with no input or output, so a `TRACE` evaluator gets `input: null, output: null` (metadata only), and every small API call is a trace too. The text is on the span `generate_content <model>` (`span_kind` LLM): `input.messages`, `output.messages`.
+  4. A turn with tools has several such spans; only the one with `llm.finish_reason` `stop` holds the answer. The filter that works: `span_kind == 'LLM' and 'generate_content' in name and attributes['llm']['finish_reason'] == 'stop'`. Tool calls: `span_kind == 'TOOL'`.
+  5. Each project evaluator writes its own traces to a project named `project-evaluator-<id>`; a failed evaluation shows there.
+  6. A judge is one model call per scored span. `task health` and `task test-agents` produce spans that are scored.
+- `SESSION` evaluators were not tried.
+
 ## Add a sender
 
 1. Point it at the Service above: gRPC `:4317` or HTTP `:4318`. Never at Langfuse directly: one collector is the decision.

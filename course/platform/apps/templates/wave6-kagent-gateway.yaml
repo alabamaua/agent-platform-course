@@ -220,8 +220,16 @@ spec:
           - { name: monitor-adk, project: ADK Go, owner: google, repo: adk-go, pinned: "" }
         traces:
           provider: {{ .Values.observability.provider }}
+          project: {{ .Values.observability.phoenix.project }}
         langfuseLlmConnection:
           enabled: {{ and .Values.agents.langfuseLlmConnection.enabled (eq .Values.observability.provider "langfuse") }}
+          models:
+            - {{ $modelName | quote }}
+            {{- range $extras }}
+            - {{ .model | quote }}
+            {{- end }}
+        phoenixLlmProvider:
+          enabled: {{ and .Values.agents.phoenixLlmProvider.enabled (eq .Values.observability.provider "phoenix") }}
           models:
             - {{ $modelName | quote }}
             {{- range $extras }}

@@ -253,6 +253,25 @@ curl -sG http://tempo.localhost:8080/api/search --data-urlencode 'q={ name = "PO
 curl -s http://tempo.localhost:8080/api/traces/<traceID> | jq '[.batches[].scopeSpans[].spans[].name]'
 ```
 
+### Evaluations in Phoenix: `evals-agent`
+
+([record]), on an existing cluster, not from scratch: the agent created three code evaluators and two LLM judges, and all five scored new turns. Not tested: a SESSION evaluator, a from-scratch install, WSL, Linux, a Codespace.
+
+With `phoenix` as the trace store the Platform also sets up what an evaluation needs:
+
+- **The project is `kagent`.** The OTel Collector files every span under the Phoenix project `kagent`, named after the namespace the agents live in (`observability.phoenix.project` in `apps/values.yaml`). Open `http://phoenix.localhost:8080/projects`.
+- **Phoenix can call the models.** A custom provider named `agentgateway` (Phoenix: Settings, AI Providers) sends the Phoenix playground and LLM judges through agentgateway, with Phoenix's own virtual key. Its model list is the default model and each extra provider's model. It is made as code, like the Langfuse connection: a ConfigMap with the request and a Job that sends it to Phoenix's API after each sync (`components/agents/templates/phoenix-llm-provider.yaml`). Phoenix holds no provider key.
+- **`evals-agent` sets up evaluations.** Ask it in the kagent UI, for example: "Add an LLM judge named answers-question: does the reply answer the user's last message, labels yes and no." It looks at real spans, proposes the evaluation, waits for your yes, creates it through Phoenix's tool server, and tells you what it could verify. It writes two kinds: a code evaluator (a Python function in Phoenix's sandbox) and an LLM judge (a prompt on a model of the `agentgateway` provider).
+
+What to know:
+
+- An evaluation scores **new** turns, usually within a minute, and writes the score on the span of the agent's final answer. Look at it in Phoenix on that span, under Annotations.
+- A judge costs one model call for every answer it scores. `task health` and `task test-agents` send a turn to every Agent, so each judge scores those too.
+- The agent has no tool that deletes. It can switch an evaluation off; removing one is done in the Phoenix UI.
+- **A Session keeps the agent revision it was started with.** After a change to an Agent (a new tool, a new prompt), start a new chat: an open Session still runs the old tools.
+
+Turn it off with `agents.phoenixLlmProvider.enabled: false` in `apps/values.yaml` (the provider and the agent go together).
+
 ## Optional: the pi-go Harness
 
 ([record]): the Agent `pi-go` reached Ready and answered a turn. Not tested: the Agent using its MCP tools, WSL, Linux, a Codespace. No Day needs it.
