@@ -55,6 +55,11 @@ tailscale:
 # of the old store are left behind (prune is off for them); traces are not copied.
 observability:
   provider: phoenix
+  phoenix:
+    # The Phoenix project every trace of the Platform lands in. It is named after the namespace the
+    # agents live in. The OTel Collector sets it on every span it forwards (Phoenix reads the resource
+    # attribute openinference.project.name; a span without it goes to the project "default").
+    project: kagent
   tempo:
     # How long Tempo keeps a trace.
     retention: 72h
@@ -81,6 +86,11 @@ agents:
   # Langfuse's LLM connection to agentgateway, made through Langfuse's API after each sync: the Langfuse
   # playground and evaluators then call the Platform's models through the gateway.
   langfuseLlmConnection:
+    enabled: true
+  # Phoenix's model provider at agentgateway, made through Phoenix's API after each sync: the Phoenix
+  # playground and LLM evaluators then call the Platform's models through the gateway. With it comes the
+  # Agent evals-agent, which configures evaluations in Phoenix. Only with observability.provider phoenix.
+  phoenixLlmProvider:
     enabled: true
 # Extra Harnesses (optional, off by default). The image and version are harnesses.piGo in platform-lock.json.
 # pi-go v0.4.6 answered chat turns on kagent v1.0.1 on 2026-12-11 (existing cluster, default model through

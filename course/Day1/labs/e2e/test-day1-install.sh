@@ -452,10 +452,12 @@ else
         # Phoenix groups the spans of a kagent Session under the Session id: the Session's trace must hold
         # the agent's span and the gateway's span of the model call.
         px="http://phoenix.localhost:$PORT"; n=0; names=""
+        # The project the collector files every span under (observability.phoenix.project, apps/values.yaml).
+        px_project="$(k get application platform -n argocd -o json 2>/dev/null | jq -r '[.spec.source.helm.parameters[]? | select(.name == "observability.phoenix.project") | .value][0] // "kagent"')"
         for _ in $(seq 1 12); do
-          tid="$(curl -fsS --max-time 10 "$px/v1/projects/default/sessions?limit=100" 2>/dev/null | jq -r --arg s "$sid" '[.data[] | select(.session_id == $s) | .traces[].trace_id][0] // empty' 2>/dev/null)"
+          tid="$(curl -fsS --max-time 10 "$px/v1/projects/$px_project/sessions?limit=100" 2>/dev/null | jq -r --arg s "$sid" '[.data[] | select(.session_id == $s) | .traces[].trace_id][0] // empty' 2>/dev/null)"
           if [[ -n "$tid" ]]; then
-            names="$(curl -fsS --max-time 10 "$px/v1/projects/default/spans?limit=1000" 2>/dev/null | jq -r --arg t "$tid" '[.data[] | select(.context.trace_id == $t) | .name] | unique | join("; ")' 2>/dev/null)"
+            names="$(curl -fsS --max-time 10 "$px/v1/projects/$px_project/spans?limit=1000" 2>/dev/null | jq -r --arg t "$tid" '[.data[] | select(.context.trace_id == $t) | .name] | unique | join("; ")' 2>/dev/null)"
             n="$(grep -c 'POST /v1/chat/completions' <<<"$names")"
           fi
           [[ "${n:-0}" -gt 0 ]] && break; sleep 5; done

@@ -1,0 +1,84 @@
+{{- if .Values.phoenixLlmProvider.enabled }}
+# Phoenix's model provider, as code: what you would otherwise click together under Settings -> AI
+# Providers -> Custom providers. With it the Phoenix playground and LLM evaluators (LLM-as-a-judge)
+# call the same models as the agents, through agentgateway, with Phoenix's own virtual key.
+#
+# Phoenix has no declarative object for this; its GraphQL API creates or changes a custom provider.
+# The Job below calls it after every sync of this Application: it creates the provider when there is
+# none of that name and updates it otherwise. The request is in the ConfigMap, so a change to the model
+# list is a change ArgoCD sees. Nothing secret is in Git: the virtual key is in the Secret
+# phoenix-llm-provider (from the sso-secrets Job).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phoenix-llm-provider
+  namespace: observability
+data:
+  provider.json: |
+    {
+      "name": {{ .Values.phoenixLlmProvider.name | quote }},
+      "description": "The Platform's models through agentgateway (managed by the agents Application; changes made here are overwritten)",
+      "provider": "openai",
+      "baseUrl": {{ .Values.phoenixLlmProvider.baseUrl | quote }},
+      "models": {{ .Values.phoenixLlmProvider.models | toJson }}
+    }
+  apply.sh: |
+    set -eu
+    api="${PHOENIX_GRAPHQL:-http://phoenix-svc.observability.svc.cluster.local:6006/graphql}"
+    gql() { # reads a JSON request body on stdin, prints the answer, fails on a GraphQL error
+      curl -fsS --max-time 30 -X POST "$api" -H 'content-type: application/json' --data-binary @- > /tmp/answer
+      if [ "$(jq -r '(.errors // []) | length' /tmp/answer)" != 0 ]; then
+        echo "Phoenix answered with an error: $(jq -c '.errors' /tmp/answer | head -c 400)" >&2; return 1
+      fi
+      cat /tmp/answer
+    }
+    # Phoenix may still be starting on a first install: wait for it, but not for ever.
+    i=0
+    until printf '{"query":"{ __typename }"}' | gql >/dev/null 2>&1; do
+      i=$((i + 1)); [ "$i" -lt 36 ] || { echo "Phoenix did not answer at $api" >&2; exit 1; }
+      sleep 5
+    done
+    cfg=/config/provider.json
+    name="$(jq -r .name "$cfg")"
+    id="$(printf '{"query":"{ generativeModelCustomProviders(first: 200) { edges { node { id name } } } }"}' | gql |
+      jq -r --arg n "$name" '[.data.generativeModelCustomProviders.edges[].node | select(.name == $n) | .id] | first // empty')"
+    # The OpenAI chat completions API, the gateway's address, and the virtual key as the API key.
+    input="$(jq -c --arg key "$VIRTUAL_KEY" '{name, description, provider,
+      clientConfig: {openai: {openaiAuthenticationMethod: {apiKey: $key}, openaiClientKwargs: {baseUrl: .baseUrl}, openaiApiType: "CHAT_COMPLETIONS"}},
+      models: {chat: {names: .models}}}' "$cfg")"
+    if [ -n "$id" ]; then
+      op=patchGenerativeModelCustomProvider; type=PatchGenerativeModelCustomProviderMutationInput
+      input="$(printf '%s' "$input" | jq -c --arg id "$id" '. + {id: $id}')"
+    else
+      op=createGenerativeModelCustomProvider; type=CreateGenerativeModelCustomProviderMutationInput
+    fi
+    printf '%s' "$input" | jq -c --arg q "mutation Apply(\$input: $type!) { $op(input: \$input) { provider { id name sdk modelNames } } }" \
+      '{query: $q, variables: {input: .}}' | gql | jq -c --arg op "$op" '{($op): .data[$op].provider}'
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: phoenix-llm-provider
+  namespace: observability
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: apply
+          image: {{ required "toolsImage is required" .Values.toolsImage | quote }}
+          command: ["/bin/sh", "/config/apply.sh"]
+          env:
+            - { name: VIRTUAL_KEY, valueFrom: { secretKeyRef: { name: phoenix-llm-provider, key: secret-key } } }
+          volumeMounts:
+            - { name: config, mountPath: /config }
+      volumes:
+        - name: config
+          configMap: { name: phoenix-llm-provider }
+{{- end }}

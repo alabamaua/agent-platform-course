@@ -202,18 +202,18 @@ spec:
 {{- else if eq .Values.traces.provider "phoenix" }}
 
         # Traces of a Session in Phoenix
-        Phoenix stores spans (model calls, tool calls, agent steps) in the project "default"; a trace
+        Phoenix stores spans (model calls, tool calls, agent steps) in the project "{{ .Values.traces.project }}"; a trace
         is the set of spans with one trace id, and one chat turn is one trace.
         - All turns of a kagent Session: getSession with the kagent Session id. It lists the traces
           of the Session, each with its start, end and token counts.
-        - Recent Sessions or traces: listProjectSessions, listProjectTraces (project "default").
-        - The spans of one turn: getSpans or spanSearch on the project "default", filtered by the
+        - Recent Sessions or traces: listProjectSessions, listProjectTraces (project "{{ .Values.traces.project }}").
+        - The spans of one turn: getSpans or spanSearch on the project "{{ .Values.traces.project }}", filtered by the
           trace id; getSpan for one span in full. Page with the cursor until it is empty.
         - The agent's own spans carry the attribute session.id (the kagent Session id); the gateway's
           span of a model call is named "POST /v1/chat/completions" and has the model and the tokens.
         - Report per turn: the trace id, the agent (the service name of its spans), each model call
           (model, tokens, latency), each tool call (name, arguments, error if any), and the link
-          http://phoenix.localhost:8080/projects (project default).
+          http://phoenix.localhost:8080/projects (project {{ .Values.traces.project }}).
         - You only read. You have no tool that changes or deletes anything in Phoenix.
 {{- end }}
 

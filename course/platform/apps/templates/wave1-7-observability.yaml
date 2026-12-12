@@ -199,6 +199,15 @@ spec:
           processors:
             memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 25 }
             batch: {}
+            {{- if $phoenix }}
+            # Phoenix files a span under the project named by the resource attribute
+            # openinference.project.name, and under "default" without it. No sender sets it, so it is set
+            # here, the same for every sender: the spans of one trace come from kagent, the agent runtimes
+            # and agentgateway, and must land in one project.
+            resource/phoenix-project:
+              attributes:
+                - { key: openinference.project.name, value: {{ .Values.observability.phoenix.project | quote }}, action: upsert }
+            {{- end }}
             # ADR-0011: the per-chunk TaskStore RPC spans are dropped (they push a trace past the 10 000-span cap).
             filter/taskstore:
               error_mode: ignore
@@ -229,7 +238,7 @@ spec:
             pipelines:
               traces:
                 receivers: [otlp]
-                processors: [memory_limiter, filter/taskstore, batch]
+                processors: [memory_limiter, filter/taskstore{{ if $phoenix }}, resource/phoenix-project{{ end }}, batch]
                 exporters: [{{ join ", " $exporters }}]
               metrics: null
               logs: null
