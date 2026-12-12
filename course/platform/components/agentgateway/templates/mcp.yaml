@@ -1,7 +1,12 @@
 {{- $servers := list
   (dict "name" "kagent-tools" "host" "kagent-tools.kagent.svc.cluster.local" "port" 8084 "path" "/mcp" "description" "kagent's built-in tool server (Kubernetes, Helm, Argo, ...), through agentgateway")
-  (dict "name" "langfuse" "host" "langfuse-web.langfuse.svc.cluster.local" "port" 3000 "path" "/api/public/mcp" "secretName" .Values.langfuseMcp.secretName "description" "Langfuse MCP server (traces and observations, prompts, scores, datasets of the project platform), through agentgateway")
   (dict "name" "kagent-api" "server" "kagent-api-tools" "host" "kagent-controller.kagent.svc.cluster.local" "port" 8083 "path" "/mcp" "description" "kagent API tools (Sessions, checkpoints, sandboxes), through agentgateway") }}
+{{- if .Values.langfuseMcp.enabled }}
+{{- $servers = append $servers (dict "name" "langfuse" "host" "langfuse-web.langfuse.svc.cluster.local" "port" 3000 "path" "/api/public/mcp" "secretName" .Values.langfuseMcp.secretName "description" "Langfuse MCP server (traces and observations, prompts, scores, datasets of the project platform), through agentgateway") }}
+{{- end }}
+{{- if .Values.phoenixMcp.enabled }}
+{{- $servers = append $servers (dict "name" "phoenix" "host" "phoenix-svc.observability.svc.cluster.local" "port" 6006 "path" "/mcp" "description" "Arize Phoenix MCP server (traces and spans, prompts, datasets, experiments), through agentgateway") }}
+{{- end }}
 {{- if .Values.githubMcp.enabled }}
 {{- $servers = append $servers (dict "name" "github" "host" .Values.githubMcp.host "port" 443 "path" .Values.githubMcp.path "secretName" .Values.githubMcp.secretName "tls" true "description" "GitHub MCP server (repositories, issues, pull requests), hosted by GitHub, through agentgateway") }}
 {{- end }}

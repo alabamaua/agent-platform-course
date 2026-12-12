@@ -52,6 +52,11 @@ spec:
               enabled: false
         harnesses:
           enabled: true
+        # The UI is static files behind a small server: it used 3Mi (2026-12-12); the chart asks for 256Mi.
+        ui:
+          resources:
+            requests: { cpu: 25m, memory: 64Mi }
+            limits: { cpu: 1000m, memory: 1Gi }
         # The built-in tool server: its chart default turns tracing off and points at host.docker.internal,
         # which goes nowhere inside kind. Send its spans to the same collector.
         kagent-tools:
@@ -133,6 +138,10 @@ spec:
           secretName: {{ .Values.harnesses.claude.secretName }}
         githubMcp:
           enabled: {{ .Values.githubMcp.enabled }}
+        langfuseMcp:
+          enabled: {{ eq .Values.observability.provider "langfuse" }}
+        phoenixMcp:
+          enabled: {{ eq .Values.observability.provider "phoenix" }}
         workflowValidator:
           image: {{ .Values.harnesses.workflowAgent.image }}
         argocdMcp:
@@ -156,6 +165,9 @@ spec:
         nodePort: {{ .Values.access.nodePort }}
         port: {{ .Values.access.hostPort }}
         gitea: {{ .Values.localGitea }}
+        langfuse: {{ eq .Values.observability.provider "langfuse" }}
+        phoenix: {{ eq .Values.observability.provider "phoenix" }}
+        tempo: {{ eq .Values.observability.provider "tempo" }}
   {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
 {{- if or .Values.harnesses.piGo.enabled .Values.harnesses.claude.enabled }}
 ---
@@ -200,8 +212,16 @@ spec:
           enabled: {{ .Values.agents.agentBuilder.enabled }}
           gitea: {{ .Values.localGitea }}
         toolsImage: {{ .Values.images.tools }}
+        githubMcp:
+          enabled: {{ .Values.githubMcp.enabled }}
+        monitors:
+          - { name: monitor-kagent, project: kagent, owner: kagent-dev, repo: kagent, pinned: "kagent v{{ .Values.charts.kagent.version }}" }
+          - { name: monitor-substrate, project: Agent Substrate, owner: agent-substrate, repo: substrate, pinned: "the fork kagent-dev/substrate v{{ .Values.charts.substrate.version }}" }
+          - { name: monitor-adk, project: ADK Go, owner: google, repo: adk-go, pinned: "" }
+        traces:
+          provider: {{ .Values.observability.provider }}
         langfuseLlmConnection:
-          enabled: {{ .Values.agents.langfuseLlmConnection.enabled }}
+          enabled: {{ and .Values.agents.langfuseLlmConnection.enabled (eq .Values.observability.provider "langfuse") }}
           models:
             - {{ $modelName | quote }}
             {{- range $extras }}

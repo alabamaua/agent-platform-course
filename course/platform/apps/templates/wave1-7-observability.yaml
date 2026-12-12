@@ -1,6 +1,26 @@
-# Observability (ADR-0006, ADR-0011): wave 1 the ClickHouse operator -> wave 2 the database langfuse-pg (in the
-# postgres Application) -> wave 6 the bucket and the cross-namespace rules -> wave 7 Langfuse and the OTel Collector.
+# Observability: one trace store, named by observability.provider (apps/values.yaml), and the OTel Collector
+# that sends every trace to it (ADR-0011).
+#   phoenix (default): wave 2 Phoenix.
+#   tempo:             wave 2 Tempo.
+#                      Both need only their namespace, and Phoenix takes about 30 s to start (measured
+#                      2026-12-12), so they start early, beside the databases, not at the end of the install.
+#   langfuse (ADR-0006): wave 1 the ClickHouse operator -> wave 2 the database langfuse-pg (in the postgres
+#                      Application) -> wave 6 the bucket -> wave 7 Langfuse.
+# The observability Application (wave 6) holds what the collector needs with every provider.
 {{- $collector := "otel-opentelemetry-collector" }}
+{{- $provider := .Values.observability.provider }}
+{{- if not (has $provider (list "tempo" "phoenix" "langfuse")) }}
+{{- fail (printf "observability.provider is %q: use tempo, phoenix or langfuse" $provider) }}
+{{- end }}
+{{- $phoenix := eq $provider "phoenix" }}
+{{- $tempo := eq $provider "tempo" }}
+{{- $langfuse := eq $provider "langfuse" }}
+{{- $exporters := list }}
+{{- if $langfuse }}{{ $exporters = append $exporters "otlphttp/langfuse" }}{{ end }}
+{{- if $phoenix }}{{ $exporters = append $exporters "otlphttp/phoenix" }}{{ end }}
+{{- if $tempo }}{{ $exporters = append $exporters "otlphttp/tempo" }}{{ end }}
+{{- $exporters = append $exporters "debug" }}
+{{- if $langfuse }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 {{ include "platform.meta" (dict "name" "clickhouse-operator" "wave" 1 "keep" true) }}
@@ -14,6 +34,7 @@ spec:
   # prune stays off: removing the CRDs removes Langfuse's ClickHouse and its data.
   {{- include "platform.sync" (dict "prune" false) | nindent 2 }}
 ---
+{{- end }}
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 {{ include "platform.meta" (dict "name" "observability" "wave" 6) }}
@@ -25,7 +46,13 @@ spec:
     helm:
       valuesObject:
         image: {{ .Values.images.tools }}
-  {{- include "platform.sync" (dict "prune" false) | nindent 2 }}
+        # The bucket and the network rule for it exist only with Langfuse.
+        langfuse: {{ $langfuse }}
+  # prune is on: nothing here holds data (RBAC, a NetworkPolicy, a hook Job; the bucket itself is in RustFS).
+  # With prune off the Langfuse objects left after a change of provider kept this Application OutOfSync,
+  # and the root Application then waited on it and installed nothing after wave 6.
+  {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
+{{- if $langfuse }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -113,7 +140,7 @@ spec:
           auth: { existingSecret: langfuse-ch, existingSecretKey: password }
           cluster:
             replicas: 1
-            resources: { requests: { cpu: 250m, memory: 1Gi }, limits: { memory: 2Gi } }
+            resources: { requests: { cpu: 250m, memory: 640Mi }, limits: { memory: 2Gi } }   # uses about 520Mi idle (2026-12-12)
             storage: { size: 5Gi }
           keeper:
             replicas: 1
@@ -129,6 +156,7 @@ spec:
           accessKeyId: { secretKeyRef: { name: langfuse-s3, key: access-key } }
           secretAccessKey: { secretKeyRef: { name: langfuse-s3, key: secret-key } }
   {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
+{{- end }}
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
@@ -148,9 +176,11 @@ spec:
           repository: otel/opentelemetry-collector-contrib
         command:
           name: otelcol-contrib
+        {{- if $langfuse }}
         extraEnvs:
           - name: LANGFUSE_AUTH
             valueFrom: { secretKeyRef: { name: otlp-langfuse, key: authorization } }
+        {{- end }}
         ports:
           jaeger-compact: { enabled: false }
           jaeger-thrift: { enabled: false }
@@ -176,19 +206,105 @@ spec:
                 span:
                   - 'IsMatch(name, "TaskStoreService/") or IsMatch(attributes["rpc.service"], "TaskStoreService")'
           exporters:
-            # Langfuse takes OTLP over HTTP only, with Basic auth made of the project's two keys.
+            {{- if $langfuse }}
+            # observability.provider langfuse: OTLP over HTTP only, with Basic auth made of the project's two keys.
             otlphttp/langfuse:
               endpoint: http://langfuse-web.langfuse.svc.cluster.local:3000/api/public/otel
               headers:
                 authorization: ${env:LANGFUSE_AUTH}
                 x-langfuse-ingestion-version: "4"
+            {{- end }}
+            {{- if $phoenix }}
+            # observability.provider phoenix: Phoenix takes OTLP over HTTP on its UI port, without a key (auth is off).
+            otlphttp/phoenix:
+              endpoint: http://phoenix-svc.observability.svc.cluster.local:6006
+            {{- end }}
+            {{- if $tempo }}
+            # observability.provider tempo: Tempo's own OTLP receiver.
+            otlphttp/tempo:
+              endpoint: http://tempo.observability.svc.cluster.local:4318
+            {{- end }}
             debug: { verbosity: basic }
           service:
             pipelines:
               traces:
                 receivers: [otlp]
                 processors: [memory_limiter, filter/taskstore, batch]
-                exporters: [otlphttp/langfuse, debug]
+                exporters: [{{ join ", " $exporters }}]
               metrics: null
               logs: null
   {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
+{{- if $phoenix }}
+---
+# observability.provider phoenix (the default): Arize Phoenix as the
+# trace store, with a UI.
+# One pod, SQLite on a volume, no PostgreSQL.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{ include "platform.meta" (dict "name" "phoenix" "wave" 2) }}
+spec:
+  project: default
+  destination: { server: https://kubernetes.default.svc, namespace: observability }
+  source:
+    {{- include "platform.chart" .Values.charts.phoenix | nindent 4 }}
+    helm:
+      releaseName: phoenix
+      # A values string, not valuesObject: ArgoCD drops a null from valuesObject, and two chart defaults
+      # (the rolling-update settings and the CPU limit) can only be removed with a null.
+      values: |
+          postgresql: { enabled: false }
+          persistence: { enabled: true, size: 5Gi }
+          # SQLite has one writer and the volume is ReadWriteOnce: the old pod stops before the new one starts.
+          deployment:
+            strategy: { type: Recreate, rollingUpdate: null }
+          service: { type: ClusterIP }
+          # The route is an HTTPRoute of the ingress Application, not the chart's Ingress.
+          ingress: { enabled: false }
+          server:
+            rootUrl: http://phoenix.localhost:{{ .Values.access.hostPort }}
+            telemetryEnabled: false
+            allowExternalResources: false
+            # The MCP server (/mcp, behind agentgateway as /mcp/phoenix) offers its tools one by one. In code
+            # mode it offers 7 meta tools and the agent must write Python to call the real ones.
+            enableMcpCodeMode: false
+          # No sign-in: the UI is reachable on localhost only, and the collector sends without a key.
+          # The chart still mounts these keys and would generate new random ones on every ArgoCD sync,
+          # so they are fixed here. They protect nothing while auth is off; replace them (from a Secret
+          # made outside Git) before you set enableAuth to true.
+          auth:
+            enableAuth: false
+            secret:
+              - { key: PHOENIX_SECRET, value: "not-a-secret-auth-is-off-0000000000000000" }
+              - { key: PHOENIX_ADMIN_SECRET, value: "not-a-secret-auth-is-off-1111111111111111" }
+              - { key: PHOENIX_POSTGRES_PASSWORD, value: "unused" }
+              - { key: PHOENIX_SMTP_PASSWORD, value: "unused" }
+          # The image runs as a non-root user; fsGroup lets it write to the volume.
+          securityContext:
+            pod: { enabled: true }
+          resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { cpu: null, memory: 1536Mi } }   # used 486Mi after one chat turn (2026-12-12)
+  {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
+{{- end }}
+{{- if $tempo }}
+---
+# observability.provider tempo: Grafana Tempo in one pod as the trace store.
+# Local disk on a volume, OTLP in, the query API on port 3200. No Grafana is installed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+{{ include "platform.meta" (dict "name" "tempo" "wave" 2) }}
+spec:
+  project: default
+  destination: { server: https://kubernetes.default.svc, namespace: observability }
+  source:
+    {{- include "platform.chart" .Values.charts.tempo | nindent 4 }}
+    helm:
+      releaseName: tempo
+      valuesObject:
+        tempo:
+          reportingEnabled: false
+          retention: {{ .Values.observability.tempo.retention }}
+          # The receivers stay the chart's defaults (OTLP on 4317 and 4318; the chart's port templates also
+          # need its Jaeger block). The collector is the one sender and uses OTLP over HTTP.
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 1Gi } }
+        persistence: { enabled: true, size: 5Gi }
+  {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
+{{- end }}

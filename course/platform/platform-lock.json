@@ -35,7 +35,9 @@
     "clickhouseOperator": { "repo": "ghcr.io/clickhouse",             "chart": "clickhouse-operator-helm", "version": "0.0.8" },
     "langfuse":        { "repo": "https://langfuse.github.io/langfuse-k8s", "chart": "langfuse",    "version": "2.3.2",  "appVersion": "4.88.0" },
     "otelCollector":   { "repo": "https://open-telemetry.github.io/opentelemetry-helm-charts", "chart": "opentelemetry-collector", "version": "0.184.3", "appVersion": "0.166.0" },
-    "tailscaleOperator": { "repo": "https://pkgs.tailscale.com/helmcharts", "chart": "tailscale-operator", "version": "1.106.4", "appVersion": "v1.106.4" }
+    "tailscaleOperator": { "repo": "https://pkgs.tailscale.com/helmcharts", "chart": "tailscale-operator", "version": "1.106.4", "appVersion": "v1.106.4" },
+    "phoenix":         { "repo": "registry-1.docker.io/arizephoenix", "chart": "phoenix-helm",      "version": "15.0.0", "appVersion": "23.0.0", "ociDigest": "sha256:cc9f23e1c8630c5075937fe628afc20b162fcb913fb564fbbe534876d9eb37ac" },
+    "tempo":           { "repo": "https://grafana-community.github.io/helm-charts", "chart": "tempo", "version": "3.2.2", "appVersion": "3.1.2" }
   },
   "images": {
     "workerGvisor": "ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.1",

@@ -1,0 +1,17 @@
+# ArgoCD as this Platform runs it: the upstream manifest at the pinned version, plus the Platform's
+# configuration, in one apply. bootstrap.sh copies this folder to a temporary one, downloads
+# install.yaml (argocd.version of platform-lock.json) next to this file, fills in the two placeholders
+# and applies the result of `kubectl kustomize`. ArgoCD's pods therefore start with their final
+# configuration; nothing is patched afterwards and nothing is restarted.
+# To see what is applied, without a cluster: ARGOCD_RENDER_ONLY=1 ./bootstrap/bootstrap.sh
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: argocd
+resources:
+  - install.yaml
+patches:
+  - path: argocd-cm.yaml
+  - path: argocd-cmd-params-cm.yaml
+  - path: argocd-rbac-cm.yaml
+  - path: argocd-dex-server.yaml
+  - path: restart-on-config.yaml

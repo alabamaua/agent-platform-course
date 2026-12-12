@@ -22,13 +22,24 @@ spec:
       memory: 192Mi
 {{- end }}
 
-{{- range $db := .Values.plainDatabases }}
+{{- $plain := .Values.plainDatabases }}
+{{- if .Values.langfuse }}
+{{- $plain = append $plain (dict "name" "langfuse-pg" "namespace" "langfuse" "database" "langfuse" "optional" true) }}
+{{- end }}
+{{- range $db := $plain }}
 ---
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: {{ $db.name }}
   namespace: {{ $db.namespace }}
+  {{- if $db.optional }}
+  annotations:
+    # This database leaves Git when the trace store changes, and prune is off for this Application (a
+    # pruned Cluster takes its data with it). Without this the left-over Cluster keeps the Application
+    # OutOfSync, and the root Application then waits on it for ever and installs nothing after wave 2.
+    argocd.argoproj.io/compare-options: IgnoreExtraneous
+  {{- end }}
 spec:
   instances: 1
   imageName: {{ required "postgresImage is required" $.Values.postgresImage | quote }}

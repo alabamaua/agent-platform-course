@@ -74,6 +74,12 @@ tasks:
     desc: Show every ArgoCD Application with its sync and health status
     cmds: ['kubectl --context {{.CTX}} get applications -n argocd']
 
+  health:
+    desc: 'Health dashboard: checks the Applications, pods and Agents, then pings every Agent in parallel; no answer within SLA seconds fails (SLA=120 PARALLEL=0 AGENTS="a b" PING=0; a ping is a model call)'
+    interactive: true
+    env: { CLUSTER: '{{.CLUSTER}}', AGENTS: '{{.AGENTS}}', PING: '{{.PING | default "1"}}', SLA: '{{.SLA | default "120"}}', PARALLEL: '{{.PARALLEL | default "0"}}' }
+    cmds: ['./bootstrap/health.sh {{.CLI_ARGS}}']
+
   watch:
     desc: Watch the Applications until you press Ctrl-C
     cmds: ['kubectl --context {{.CTX}} get applications -n argocd -w']
@@ -92,7 +98,9 @@ tasks:
         echo "agentgateway  http://agentgateway.localhost:{{.PORT}}"
         echo "Keycloak      http://keycloak.localhost:{{.PORT}}"
         echo "Gitea         http://gitea.localhost:{{.PORT}}         (user platform)"
-        echo "Langfuse      http://langfuse.localhost:{{.PORT}}      (learner@platform.localhost)"
+        kubectl --context {{.CTX}} get application langfuse -n argocd >/dev/null 2>&1 && echo "Langfuse      http://langfuse.localhost:{{.PORT}}      (learner@platform.localhost)" || true
+        kubectl --context {{.CTX}} get application phoenix -n argocd >/dev/null 2>&1 && echo "Phoenix       http://phoenix.localhost:{{.PORT}}       (no sign-in)" || true
+        kubectl --context {{.CTX}} get application tempo -n argocd >/dev/null 2>&1 && echo "Tempo         http://tempo.localhost:{{.PORT}}/api/search   (query API, no UI)" || true
         echo "user: learner   password: task password"
 
   tailnet:
@@ -186,6 +194,12 @@ tasks:
   test-fresh:
     desc: Run the Day 1 install test on a new cluster that is deleted at the end (needs the host port free)
     cmds: [../Day1/labs/e2e/test-day1-install.sh]
+
+  test-agents:
+    desc: 'Agents end to end: one real turn for every Agent, each must answer what is expected (AGENTS="a b" for some; costs model calls)'
+    aliases: [test-e2e]
+    env: { CLUSTER: '{{.CLUSTER}}', AGENTS: '{{.AGENTS}}' }
+    cmds: ['KAGENT_CLI="${KAGENT_BIN:-kagent}" ../Day1/labs/e2e/test-agents.sh']
 
   down:
     desc: Delete the cluster and everything in it, including the databases

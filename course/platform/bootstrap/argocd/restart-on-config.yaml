@@ -1,0 +1,23 @@
+# argocd-server and the application controller read argocd-cmd-params-cm only when they start. The
+# checksum of this folder's ConfigMaps is on their pod templates, so they restart exactly when that
+# configuration changes, and on a first install they start once, already configured.
+# CONFIG_CHECKSUM is replaced by bootstrap.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-server
+spec:
+  template:
+    metadata:
+      annotations:
+        platform.course/config-checksum: CONFIG_CHECKSUM
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: argocd-application-controller
+spec:
+  template:
+    metadata:
+      annotations:
+        platform.course/config-checksum: CONFIG_CHECKSUM

@@ -26,12 +26,41 @@ lock() { jq -er "$1" "$LOCK"; }
 k() { kubectl --context "$CTX" "$@"; }
 step() { printf '\n==> %s\n' "$*"; }
 
+# ArgoCD and its configuration as one set of manifests (bootstrap/argocd/kustomization.yaml): the
+# upstream manifest, the three ConfigMaps (URL, Dex connector, health checks, plain http, RBAC) and the
+# Dex patch. Applied in one go, the pods start once, already configured; a later run restarts the
+# server and the controller only when the configuration changed (the checksum annotation).
+# install.yaml is downloaded with curl first: kubectl's own URL fetch timed out on the TLS handshake in
+# the 2026-12-04 run.
+render_argocd() {
+  local dir checksum
+  dir="$(mktemp -d)"
+  cp "$ROOT"/bootstrap/argocd/*.yaml "$dir/"
+  curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 -o "$dir/install.yaml" \
+    "https://raw.githubusercontent.com/argoproj/argo-cd/$(lock .argocd.version)/manifests/install.yaml"
+  checksum="$(cat "$ROOT"/bootstrap/argocd/argocd-*cm.yaml | cksum | cut -d' ' -f1)"
+  sed -i.bak -e "s|ARGOCD_VERSION|$(lock .argocd.version)|" -e "s|CONFIG_CHECKSUM|\"$checksum\"|" \
+    "$dir/argocd-dex-server.yaml" "$dir/restart-on-config.yaml"
+  rm -f "$dir"/*.bak
+  kubectl kustomize "$dir"
+  rm -rf "$dir"
+}
+# ARGOCD_RENDER_ONLY=1: print those manifests and stop; no cluster is needed or touched.
+if [[ -n "${ARGOCD_RENDER_ONLY:-}" ]]; then render_argocd; exit 0; fi
+
 step "1/4 kind cluster '$CLUSTER' on $(lock .kind.nodeImage)"
 if ! kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   kind create cluster --name "$CLUSTER" --image "${KIND_NODE_IMAGE:-$(lock .kind.nodeImage)}" --config "$KIND_CONFIG" --wait 180s
 fi
 # gVisor pod-to-pod traffic needs proxy ARP on the node; kind does not set it (book setup-kind.sh:38).
 for node in $(kind get nodes --name "$CLUSTER"); do
+  # NODE_MEMORY (for example 10g): cap the node container's memory, to try the Platform as on a smaller
+  # machine. The kubelet still reports the host's memory, so this limits what the pods can use together,
+  # not what the scheduler places. Unset: no cap.
+  if [[ -n "${NODE_MEMORY:-}" ]]; then
+    docker update --memory "$NODE_MEMORY" --memory-swap "$NODE_MEMORY" "$node" >/dev/null
+    echo "    node $node: memory capped at $NODE_MEMORY"
+  fi
   docker exec "$node" sysctl -q -w net.ipv4.conf.all.proxy_arp=1
   # kube-proxy needs inotify instances. On WSL the limit can be 128 and kube-proxy then crashes
   # (reported by a learner on WSL, 2026-12-10). Raise it when it is lower than 512; never lower it.
@@ -45,21 +74,14 @@ done
 step "2/4 ArgoCD $(lock .argocd.version)"
 for _ in $(seq 1 30); do k get --raw=/readyz >/dev/null 2>&1 && break; sleep 2; done
 k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
-# Downloaded with curl first: kubectl's own URL fetch timed out on the TLS handshake in the 2026-12-04 run.
-argocd_manifest="$(mktemp)"
-curl -fsSL --retry 3 --connect-timeout 15 --max-time 120 -o "$argocd_manifest" \
-  "https://raw.githubusercontent.com/argoproj/argo-cd/$(lock .argocd.version)/manifests/install.yaml"
-k apply -n argocd --server-side --force-conflicts -f "$argocd_manifest" >/dev/null
-rm -f "$argocd_manifest"
-k patch configmap argocd-cm -n argocd --type merge --patch-file "$ROOT/bootstrap/argocd-cm-patch.yaml" >/dev/null
-# Plain http behind the Gateway (localhost only), and the Keycloak group platform-admins is ArgoCD admin.
-k patch configmap argocd-cmd-params-cm -n argocd --type merge -p '{"data":{"server.insecure":"true"}}' >/dev/null
-# The account "agents" (argocd-cm-patch.yaml) may read Applications and sync them, nothing else.
-k patch configmap argocd-rbac-cm -n argocd --type merge \
-  -p '{"data":{"policy.csv":"g, platform-admins, role:admin\np, role:agents, applications, get, */*, allow\np, role:agents, applications, sync, */*, allow\ng, agents, role:agents\n","scopes":"[groups]"}}' >/dev/null
-k rollout restart statefulset/argocd-application-controller deployment/argocd-server -n argocd >/dev/null
-for d in argocd-repo-server argocd-server argocd-redis; do k rollout status "deployment/$d" -n argocd --timeout=300s >/dev/null; done
-k rollout status statefulset/argocd-application-controller -n argocd --timeout=300s >/dev/null
+render_argocd | k apply -n argocd --server-side --force-conflicts -f - >/dev/null
+# Gitea starts now too, so its image is pulled while ArgoCD comes up (it is set up further down).
+if [[ -z "$PLATFORM_REPO_URL" ]]; then
+  sed "s|GITEA_IMAGE|$(lock .images.gitea)|" "$ROOT/bootstrap/gitea.yaml" | k apply -f - >/dev/null
+fi
+# Only the server and Redis are waited for: the next lines log in to make a token. The repo server, the
+# controller and Dex come up on their own; Dex waits for Keycloak, which ArgoCD installs later.
+for d in argocd-server argocd-redis; do k rollout status "deployment/$d" -n argocd --timeout=300s >/dev/null; done
 
 # The Argo CD MCP server for agents (behind agentgateway). Two secrets, made once and never in Git:
 # an Argo CD API token of the account "agents", and the key agentgateway must show the MCP server.
@@ -83,7 +105,6 @@ fi
 
 if [[ -z "$PLATFORM_REPO_URL" ]]; then
   step "    no PLATFORM_REPO_URL: Gitea in the cluster serves this working tree"
-  sed "s|GITEA_IMAGE|$(lock .images.gitea)|" "$ROOT/bootstrap/gitea.yaml" | k apply -f - >/dev/null
   k rollout status deployment/gitea -n gitea --timeout=300s >/dev/null
   # The admin account is created once; its password stays in a Secret in the cluster, never in Git.
   if ! k get secret gitea-admin -n gitea >/dev/null 2>&1; then
@@ -200,6 +221,14 @@ HARNESS_PI_GO="$(key_for HARNESS_PI_GO)"; [[ "$HARNESS_PI_GO" == true ]] || HARN
 # Its model, for every Agent on that Harness (PI_GO_MODEL; empty = the default provider's model).
 PI_GO_MODEL="$(key_for PI_GO_MODEL)"
 
+# The trace store (OBSERVABILITY_PROVIDER, shell or ENV_FILE): phoenix (the default), tempo or langfuse.
+# The OTel Collector sends every trace to it. Phoenix and Tempo need no key.
+OBSERVABILITY_PROVIDER="$(key_for OBSERVABILITY_PROVIDER)"; OBSERVABILITY_PROVIDER="${OBSERVABILITY_PROVIDER:-phoenix}"
+case "$OBSERVABILITY_PROVIDER" in
+  phoenix|tempo|langfuse) echo "observability provider: $OBSERVABILITY_PROVIDER" ;;
+  *) echo "OBSERVABILITY_PROVIDER=$OBSERVABILITY_PROVIDER: use one of phoenix, tempo, langfuse" >&2; exit 1 ;;
+esac
+
 # Optional: the Claude Harness. It only runs on an Anthropic model, so it gets its own key and route:
 # with ANTHROPIC_API_KEY (shell or ENV_FILE) the key goes to the Secret agentgateway-system/claude-secret
 # and the Platform adds the route /v1/messages, the ModelConfig claude-model-config and the Agent "claude".
@@ -255,6 +284,7 @@ spec:
         - { name: harnesses.piGo.enabled, value: "$HARNESS_PI_GO" }
         - { name: harnesses.claude.enabled, value: "$HARNESS_CLAUDE" }
         - { name: githubMcp.enabled, value: "$GITHUB_MCP" }
+        - { name: observability.provider, value: "$OBSERVABILITY_PROVIDER" }
 ${PI_GO_MODEL:+        - { name: harnesses.piGo.model, value: "$PI_GO_MODEL" \}}
 ${CLAUDE_MODEL:+        - { name: harnesses.claude.model, value: "$CLAUDE_MODEL" \}}
 $EXTRA_PARAMS
@@ -285,6 +315,11 @@ Tailscale Add-on: the tailnet addresses appear here once the operator has joined
   kubectl --context $CTX get ingress -A
 MSG
 fi
+case "$OBSERVABILITY_PROVIDER" in
+  phoenix)  echo "Traces: http://phoenix.localhost:$port   Phoenix (no sign-in)" ;;
+  tempo)    echo "Traces: http://tempo.localhost:$port/api/search   Tempo's query API (no UI)" ;;
+  langfuse) echo "Traces: http://langfuse.localhost:$port   Langfuse (the button Keycloak, or learner@platform.localhost)" ;;
+esac
 if [[ "${LOCAL_GITEA:-}" == true ]]; then cat <<MSG
 Gitea (the Platform repo ArgoCD reads): http://gitea.localhost:$port, user "platform"
   kubectl --context $CTX get secret gitea-admin -n gitea -o jsonpath='{.data.password}' | base64 -d

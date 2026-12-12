@@ -42,6 +42,22 @@ tailscale:
   # The browser UIs are not listed: their sign-in is bound to http://<name>.localhost:8080.
   expose:
     - { name: kagent, namespace: kagent, service: kagent-controller, port: 8083 }
+# The trace store: one, chosen by name. bootstrap.sh sets it from OBSERVABILITY_PROVIDER (shell or .env);
+# without it the provider is phoenix. The OTel Collector sends every trace to it.
+#   phoenix:  Arize Phoenix, a UI for LLM traces at http://phoenix.localhost:<port>. One pod, SQLite on a
+#             volume. No sign-in here.
+#   tempo:    Grafana Tempo in one pod, the smallest. No UI of its own; its query API is at
+#             http://tempo.localhost:<port>.
+#   langfuse: Langfuse (ADR-0006) with its ClickHouse, Valkey, PostgreSQL and bucket, at
+#             http://langfuse.localhost:<port>, sign-in through Keycloak. The largest. Only with it do the
+#             agents have a tool that reads traces (Langfuse's MCP server).
+# Changing the provider on a running Platform removes the old store's Applications. Volumes and databases
+# of the old store are left behind (prune is off for them); traces are not copied.
+observability:
+  provider: phoenix
+  tempo:
+    # How long Tempo keeps a trace.
+    retention: 72h
 # GitHub's MCP server for agents (optional, off by default). When bootstrap.sh finds GITHUB_TOKEN it writes
 # the token to the Secret agentgateway-system/github-mcp-token and turns this on: agentgateway gets the MCP
 # backend and route /mcp/github, kagent gets the RemoteMCPServer "github" (it points at the gateway), and
@@ -49,6 +65,8 @@ tailscale:
 # stays in the gateway; an agent only has a virtual key.
 githubMcp:
   enabled: false
+# With it the Platform also installs three monitor agents (components/agents, monitors.yaml):
+# monitor-kagent, monitor-substrate and monitor-adk, each read-only on one upstream GitHub project.
 # The Platform's own Agents. agent-builder writes kagent objects for you and applies them (it uses the
 # kagent tool server, which is cluster-admin), and reads traces in Langfuse. Set enabled to false to leave it out.
 # Your own agents: put a YAML file in components/agents/custom/ and push (see the README there).

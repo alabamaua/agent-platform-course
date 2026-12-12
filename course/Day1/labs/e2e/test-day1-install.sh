@@ -14,8 +14,10 @@
 # It needs host port 8080 (platform-lock.json access.hostPort) for http://<name>.localhost:8080; a second
 # cluster made by bootstrap.sh already holds that port, so stop it first or test it with REUSE=1.
 #
-# It checks the Applications of the default install. Optional ones (harnesses, tailscale-operator, tailscale)
-# may stand beside them and are not asserted.
+# It checks the Applications of the default install, with the trace store the root Application names
+# (observability.provider: phoenix by default, or langfuse, or tempo), and that store's sign of life, its
+# route, its MCP server (phoenix and langfuse have one) and the trace of the chat. Optional ones (harnesses,
+# tailscale-operator, tailscale) may stand beside them and are not asserted.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM="$(cd "$HERE/../../../platform" && pwd)"
@@ -124,7 +126,15 @@ done
 
 # ---------------------------------------------------------------- 2. the sync
 step "2 ArgoCD sync (up to ${SYNC_TIMEOUT_S}s)"
-expected_apps="agentgateway agentgateway-crds agentgateway-routes agents cert-manager clickhouse-operator cnpg-operator gateway-api-crds ingress kagent kagent-crds keycloak keycloak-operator langfuse metrics-server namespaces observability otel-collector platform postgres sso-secrets substrate substrate-atelet substrate-bootstrap substrate-crds substrate-podcert trust-bundle-gate"
+expected_apps="agentgateway agentgateway-crds agentgateway-routes agents cert-manager cnpg-operator gateway-api-crds ingress kagent kagent-crds keycloak keycloak-operator metrics-server namespaces observability otel-collector platform postgres sso-secrets substrate substrate-atelet substrate-bootstrap substrate-crds substrate-podcert trust-bundle-gate"
+# The trace store (observability.provider of the root Application) decides which Applications exist.
+obs_provider="$(k get application platform -n argocd -o json 2>/dev/null | jq -r '[.spec.source.helm.parameters[]? | select(.name == "observability.provider") | .value][0] // "phoenix"' 2>/dev/null)"
+obs_provider="${obs_provider:-phoenix}"
+case "$obs_provider" in
+  langfuse) expected_apps+=" clickhouse-operator langfuse"; trace_mcp=langfuse ;;
+  phoenix)  expected_apps+=" phoenix"; trace_mcp=phoenix ;;
+  *)        expected_apps+=" $obs_provider"; trace_mcp="" ;;
+esac
 deadline=$((SECONDS + SYNC_TIMEOUT_S)); pending="?"
 while (( SECONDS < deadline )); do
   apps="$(k get applications -n argocd -o json 2>/dev/null)"
@@ -171,7 +181,8 @@ record INFO 3-atelet-owner "${helm_atelet:-no instance label or tracking id}"
 
 # ---------------------------------------------------------------- 4. PostgreSQL (CNPG)
 step "4 PostgreSQL on CloudNativePG"
-for c in kagent/kagent-pg ate-system/substrate-pg keycloak/keycloak-pg langfuse/langfuse-pg; do
+pg_clusters="kagent/kagent-pg ate-system/substrate-pg keycloak/keycloak-pg"; [[ "$obs_provider" != langfuse ]] || pg_clusters+=" langfuse/langfuse-pg"
+for c in $pg_clusters; do
   ns="${c%/*}"; name="${c#*/}"
   phase="$(k get cluster.postgresql.cnpg.io "$name" -n "$ns" -o jsonpath='{.status.phase}' 2>/dev/null)"
   [[ "$phase" == "Cluster in healthy state" ]] && record PASS "4-cluster-$name" "$phase" || record FAIL "4-cluster-$name" "phase: ${phase:-absent}"
@@ -212,13 +223,24 @@ unset vk; kill "$GW_PF_PID" 2>/dev/null
 [[ "$code_nokey" == 401 && "$code_key" == 200 && "$code_mcp" == 401 ]] &&
   record PASS 5-gateway-closed "no key: HTTP 401 for models and for MCP; with a virtual key: /v1/models HTTP 200" ||
   record FAIL 5-gateway-closed "models without a key $code_nokey (want 401), with a key $code_key (want 200), MCP without a key $code_mcp (want 401)"
-mcp_bad="$(k get remotemcpserver kagent-tools kagent-api-tools langfuse argocd workflow-validator -n kagent -o json 2>/dev/null | jq -r '[.items[] | select(([.status.conditions[]? | select(.type == "Accepted" and .status == "True")] | length) == 0) | .metadata.name] | join(" ")')"
+mcp_bad="$(k get remotemcpserver kagent-tools kagent-api-tools $trace_mcp argocd workflow-validator -n kagent -o json 2>/dev/null | jq -r '[.items[] | select(([.status.conditions[]? | select(.type == "Accepted" and .status == "True")] | length) == 0) | .metadata.name] | join(" ")')"
 mcp_url="$(k get remotemcpserver kagent-tools -n kagent -o jsonpath='{.spec.url}' 2>/dev/null)"
-[[ -z "$mcp_bad" && "$mcp_url" == *agentgateway-proxy* ]] && record PASS 5-mcp-through-gateway "RemoteMCPServers kagent-tools, kagent-api-tools, langfuse, argocd and workflow-validator discovered their tools through $mcp_url" ||
+[[ -z "$mcp_bad" && "$mcp_url" == *agentgateway-proxy* ]] && record PASS 5-mcp-through-gateway "RemoteMCPServers kagent-tools, kagent-api-tools, ${trace_mcp:+$trace_mcp, }argocd and workflow-validator discovered their tools through $mcp_url" ||
   record FAIL 5-mcp-through-gateway "not Accepted: ${mcp_bad:-none}; url: ${mcp_url:-absent}"
 
-check 5-agent-builder "Agent agent-builder is Ready (kagent-tools, kagent-api-tools and langfuse as tools)" k wait --for=condition=Ready agent/agent-builder -n kagent --timeout="${AGENT_READY_TIMEOUT_S}s"
+check 5-agent-builder "Agent agent-builder is Ready (kagent-tools, kagent-api-tools${trace_mcp:+ and $trace_mcp} as tools)" k wait --for=condition=Ready agent/agent-builder -n kagent --timeout="${AGENT_READY_TIMEOUT_S}s"
 check 5-default-agents "Agents k8s-agent (components/agents/custom), llm-router and writer-critics (Demo Workflows) are Ready" k wait --for=condition=Ready agent/k8s-agent agent/llm-router agent/writer-critics -n kagent --timeout="${AGENT_READY_TIMEOUT_S}s"
+# The GitHub option (GITHUB_TOKEN) brings three monitor agents.
+if k get remotemcpserver github -n kagent >/dev/null 2>&1; then
+  check 5-monitor-agents "Agents monitor-kagent, monitor-substrate and monitor-adk are Ready" k wait --for=condition=Ready agent/monitor-kagent agent/monitor-substrate agent/monitor-adk -n kagent --timeout="${AGENT_READY_TIMEOUT_S}s"
+else
+  record INFO 5-monitor-agents "the GitHub MCP server is not installed (GITHUB_TOKEN is not set): no monitor agents"
+fi
+# AgentBuilder creates agents through Git when the Gitea in the cluster is there: it must have no tool that writes to the cluster.
+if k get deployment gitea -n gitea >/dev/null 2>&1; then
+  ab_write="$(k get agent agent-builder -n kagent -o json 2>/dev/null | jq -r '[.spec.template.inline.tools[] | select(.mcp.server.name == "kagent-tools") | .mcp.tools[] | select(test("apply|patch|create|delete"))] | join(" ")')"
+  [[ -z "$ab_write" ]] && record PASS 5-agent-builder-gitops "agent-builder has no cluster-writing tool; it has the Gitea and Argo CD tools" || record FAIL 5-agent-builder-gitops "agent-builder still has: $ab_write"
+fi
 # The pi-go option (HARNESS_PI_GO=true) brings its own Agent.
 if k get harness pi-go -n kagent >/dev/null 2>&1; then
   check 5-pi-go-agent "Agent pi-go on the pi-go Harness is Ready" k wait --for=condition=Ready agent/pi-go -n kagent --timeout="${AGENT_READY_TIMEOUT_S}s"
@@ -297,9 +319,10 @@ realm_json="$(curl -s --max-time 10 -H "authorization: Bearer $kc_token" "http:/
   record FAIL 5b-realm-no-signup "registrationAllowed is true on realm $REALM"
 unset kc_pass kc_token realm_json
 
-# ---------------------------------------------------------------- 5c. traces: OTel Collector and Langfuse
+# ---------------------------------------------------------------- 5c. traces: OTel Collector and the trace store
 step "5c observability"
 check 5c-collector "OTel Collector available" k rollout status deployment/otel-opentelemetry-collector -n observability --timeout=180s
+if [[ "$obs_provider" == langfuse ]]; then
 check 5c-langfuse-web "Langfuse web available" k rollout status deployment/langfuse-web -n langfuse --timeout=600s
 check 5c-langfuse-worker "Langfuse worker available" k rollout status deployment/langfuse-worker -n langfuse --timeout=300s
 code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://langfuse.localhost:$PORT/api/public/health")"
@@ -329,6 +352,33 @@ llm_conn="$(curl -fsS --max-time 10 -u "$lf_pk:$lf_sk" "$lf/api/public/llm-conne
 unset lf_pk lf_sk
 [[ "$llm_conn" == *agentgateway-proxy* ]] && record PASS 5c-langfuse-llm-connection "Langfuse LLM connection agentgateway: $llm_conn" ||
   record FAIL 5c-langfuse-llm-connection "no LLM connection named agentgateway in Langfuse (Job langfuse-llm-connection in langfuse)"
+elif [[ "$obs_provider" == phoenix ]]; then
+  rm -rf "$jars"
+  check 5c-phoenix "Phoenix available" k rollout status deployment/phoenix -n observability --timeout=600s
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://phoenix.localhost:$PORT/")"
+  projects="$(curl -fsS --max-time 10 "http://phoenix.localhost:$PORT/v1/projects" 2>/dev/null | jq -r '[.data[].name] | join(",")' 2>/dev/null)"
+  [[ "$code" == 200 && "$projects" == *default* ]] && record PASS 5c-phoenix-host "Phoenix answers at phoenix.localhost (UI HTTP 200, projects: $projects)" ||
+    record FAIL 5c-phoenix-host "UI HTTP $code, projects: ${projects:-none}"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://langfuse.localhost:$PORT/")"
+  [[ "$code" == 404 ]] && record PASS 5c-one-store "no route langfuse.localhost (HTTP 404): Phoenix is the only trace store" || record FAIL 5c-one-store "langfuse.localhost answers HTTP $code"
+else
+  rm -rf "$jars"
+  check 5c-tempo "Tempo available" k rollout status statefulset/tempo -n observability --timeout=600s
+  ready="$(curl -s --max-time 10 "http://tempo.localhost:$PORT/ready" | tr -d '[:space:]')"
+  [[ "$ready" == ready ]] && record PASS 5c-tempo-host "Tempo answers at tempo.localhost (/ready)" || record FAIL 5c-tempo-host "/ready said '${ready:0:60}'"
+fi
+# The trace store's own MCP server, behind the gateway: its RemoteMCPServer must list read tools.
+if [[ -n "$trace_mcp" ]]; then
+  mcp_tools="$(k get remotemcpserver "$trace_mcp" -n kagent -o json 2>/dev/null | jq -r '[.status.discoveredTools[]?.name]' 2>/dev/null)"
+  want_tool="$([[ "$trace_mcp" == phoenix ]] && echo getSpans || echo listObservations)"
+  [[ "$(jq -r --arg t "$want_tool" 'index($t) != null' <<<"${mcp_tools:-[]}")" == true ]] &&
+    record PASS 5c-trace-mcp "RemoteMCPServer $trace_mcp ($(k get remotemcpserver "$trace_mcp" -n kagent -o jsonpath='{.spec.url}')): $(jq length <<<"$mcp_tools") tools, among them $want_tool" ||
+    record FAIL 5c-trace-mcp "RemoteMCPServer $trace_mcp has no tool $want_tool ($(jq length <<<"${mcp_tools:-[]}") tools)"
+  builder_mcp="$(k get agent agent-builder -n kagent -o json 2>/dev/null | jq -r '[.. | objects | select(has("mcp")) | .mcp.server.name] | unique | join(",")')"
+  [[ ",$builder_mcp," == *",$trace_mcp,"* ]] && record PASS 5c-trace-mcp-agent "agent-builder has the tool server $trace_mcp" || record FAIL 5c-trace-mcp-agent "agent-builder's tool servers: $builder_mcp"
+else
+  record INFO 5c-trace-mcp "observability.provider $obs_provider has no MCP server: agents cannot read traces"
+fi
 tools_env="$(k get deployment kagent-tools -n kagent -o jsonpath='{range .spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' 2>/dev/null)"
 if grep -qx 'OTEL_TRACING_ENABLED=true' <<<"$tools_env" && grep -q '^OTEL_EXPORTER_OTLP_ENDPOINT=.*otel-opentelemetry-collector' <<<"$tools_env"; then
   record PASS 5c-tools-tracing "kagent-tools sends spans to the OTel Collector"
@@ -338,7 +388,7 @@ fi
 acc="$(k get agentgatewaypolicy tracing -n agentgateway-system -o jsonpath='{.status.ancestors[0].conditions[?(@.type=="Accepted")].status}' 2>/dev/null)"
 [[ "$acc" == True ]] && record PASS 5c-gateway-tracing "AgentgatewayPolicy tracing Accepted" || record FAIL 5c-gateway-tracing "Accepted=${acc:-absent}"
 mem="$(k top node --no-headers 2>/dev/null | awk '{print $4}')"
-record INFO 5c-node-memory "node memory with Langfuse: ${mem:-metrics-server not ready}"
+record INFO 5c-node-memory "node memory with the trace store $obs_provider: ${mem:-metrics-server not ready}"
 # spans NAME: how many spans with this name Langfuse stored (its ClickHouse table events_core)
 chq() { # one ClickHouse query against Langfuse's store
   local pw; pw="$(k get secret langfuse-ch -n langfuse -o jsonpath='{.data.password}' | base64 -d)"
@@ -381,20 +431,49 @@ else
   if ! k get secret llm-secret -n agentgateway-system >/dev/null 2>&1; then
     record SKIP 6-chat "no Secret llm-secret (no provider key was given to the bootstrap): the model call was not tested"
   elif [[ -n "$sid" ]]; then
+    chat_t0="$(date +%s)"
     reply="$(kagent_cli agent invoke --session "$sid" --task "Reply with exactly this word and nothing else: $CODEWORD" 2>&1)"
     printf '%s\n' "$reply" > "$WORK/chat.txt"
     [[ "$reply" == *"$CODEWORD"* ]] && record PASS 6-chat "reply contains $CODEWORD (model reached through agentgateway)" ||
       record FAIL 6-chat "no codeword in reply: $(printf '%s' "$reply" | tail -n 2 | tr '\n' ' ' | cut -c1-240)"
-    # The gateway sends a span per model call to the collector, the collector to Langfuse (batches, a few seconds).
-    n=0; for _ in $(seq 1 12); do n="$(spans 'POST /v1/chat/completions%')"; [[ "${n:-0}" -gt 0 ]] && break; sleep 5; done
-    [[ "${n:-0}" -gt 0 ]] && record PASS 6-trace "Langfuse holds $n gateway span(s) for /v1/chat/completions" ||
-      record FAIL 6-trace "no gateway span in Langfuse 60s after the chat"
-    agent_spans="$(spans '%invoke_agent%')"
-    record INFO 6-trace-agent "agent runtime spans in Langfuse: ${agent_spans:-0} (kagent runtime telemetry; not asserted)"
-    # One chat is one trace: the controller, the agent runtime and the gateway share its trace id.
-    svcs="$(chq "SELECT arrayStringConcat(arraySort(groupUniqArray(service_name)), ',') FROM default.events_core WHERE trace_id IN (SELECT trace_id FROM default.events_core WHERE name LIKE 'POST /v1/chat/completions%')")"
-    [[ "$svcs" == *agentgateway* && "$svcs" == *kagent-controller* && "$svcs" == *e2e-hello* ]] &&
-      record PASS 6-trace-linked "one trace holds spans from $svcs" || record FAIL 6-trace-linked "services in the chat trace: ${svcs:-none}"
+    # The gateway sends a span per model call to the collector, the collector to the trace store (batches, a few seconds).
+    case "$obs_provider" in
+      langfuse)
+        n=0; for _ in $(seq 1 12); do n="$(spans 'POST /v1/chat/completions%')"; [[ "${n:-0}" -gt 0 ]] && break; sleep 5; done
+        [[ "${n:-0}" -gt 0 ]] && record PASS 6-trace "Langfuse holds $n gateway span(s) for /v1/chat/completions" ||
+          record FAIL 6-trace "no gateway span in Langfuse 60s after the chat"
+        agent_spans="$(spans '%invoke_agent%')"
+        record INFO 6-trace-agent "agent runtime spans in Langfuse: ${agent_spans:-0} (kagent runtime telemetry; not asserted)"
+        # One chat is one trace: the controller, the agent runtime and the gateway share its trace id.
+        svcs="$(chq "SELECT arrayStringConcat(arraySort(groupUniqArray(service_name)), ',') FROM default.events_core WHERE trace_id IN (SELECT trace_id FROM default.events_core WHERE name LIKE 'POST /v1/chat/completions%')")"
+        [[ "$svcs" == *agentgateway* && "$svcs" == *kagent-controller* && "$svcs" == *e2e-hello* ]] &&
+          record PASS 6-trace-linked "one trace holds spans from $svcs" || record FAIL 6-trace-linked "services in the chat trace: ${svcs:-none}" ;;
+      phoenix)
+        # Phoenix groups the spans of a kagent Session under the Session id: the Session's trace must hold
+        # the agent's span and the gateway's span of the model call.
+        px="http://phoenix.localhost:$PORT"; n=0; names=""
+        for _ in $(seq 1 12); do
+          tid="$(curl -fsS --max-time 10 "$px/v1/projects/default/sessions?limit=100" 2>/dev/null | jq -r --arg s "$sid" '[.data[] | select(.session_id == $s) | .traces[].trace_id][0] // empty' 2>/dev/null)"
+          if [[ -n "$tid" ]]; then
+            names="$(curl -fsS --max-time 10 "$px/v1/projects/default/spans?limit=1000" 2>/dev/null | jq -r --arg t "$tid" '[.data[] | select(.context.trace_id == $t) | .name] | unique | join("; ")' 2>/dev/null)"
+            n="$(grep -c 'POST /v1/chat/completions' <<<"$names")"
+          fi
+          [[ "${n:-0}" -gt 0 ]] && break; sleep 5; done
+        [[ "${n:-0}" -gt 0 ]] && record PASS 6-trace "Phoenix holds the gateway span for /v1/chat/completions in trace $tid of this Session" ||
+          record FAIL 6-trace "no gateway span in Phoenix for Session $sid 60s after the chat (trace '${tid:-none}')"
+        [[ "$names" == *invoke_agent* && "$names" == *"POST /v1/chat/completions"* ]] &&
+          record PASS 6-trace-linked "one trace holds the agent's and the gateway's spans: ${names:0:200}" || record FAIL 6-trace-linked "spans in the chat trace: ${names:-none}" ;;
+      *)
+        tq() { curl -fsS --max-time 10 -G "http://tempo.localhost:$PORT/api/search" --data-urlencode 'q={ name = "POST /v1/chat/completions" }' \
+          --data-urlencode "start=$(( chat_t0 - 5 ))" --data-urlencode "end=$(( $(date +%s) + 60 ))" --data-urlencode limit=20 2>/dev/null; }
+        n=0; for _ in $(seq 1 12); do found="$(tq)"; n="$(jq '.traces | length' <<<"$found" 2>/dev/null)"; [[ "${n:-0}" -gt 0 ]] && break; sleep 5; done
+        [[ "${n:-0}" -gt 0 ]] && record PASS 6-trace "Tempo holds $n trace(s) with a gateway span for /v1/chat/completions since this chat started" ||
+          record FAIL 6-trace "no trace with a gateway span in Tempo 60s after the chat"
+        svcs="$(for t in $(jq -r '.traces[].traceID' <<<"${found:-{\}}" 2>/dev/null); do curl -fsS --max-time 10 "http://tempo.localhost:$PORT/api/traces/$t" 2>/dev/null |
+          jq -r '[.batches[].resource.attributes[] | select(.key == "service.name") | .value.stringValue] | unique | join(",")' 2>/dev/null; done | grep e2e-hello | head -n1)"
+        [[ "$svcs" == *agentgateway* && "$svcs" == *e2e-hello* ]] &&
+          record PASS 6-trace-linked "one trace holds spans from $svcs" || record FAIL 6-trace-linked "no trace in Tempo with spans of both the gateway and e2e-hello" ;;
+    esac
   fi
 fi
 

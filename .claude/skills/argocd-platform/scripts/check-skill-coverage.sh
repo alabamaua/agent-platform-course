@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Every ArgoCD Application of the Platform must have a skill that covers its installation and configuration.
-# Renders the app-of-apps with every optional Application on (the Tailscale Add-on, the pi-go Harness), reads the coverage table in ../SKILL.md, and fails when
+# Renders the app-of-apps with every optional Application on (the Tailscale Add-on, the pi-go Harness, both trace-store providers), reads the coverage table in ../SKILL.md, and fails when
 #   - an Application has no row in the table,
 #   - a row names a skill that has no SKILL.md,
 #   - the skill's SKILL.md never names the Application,
@@ -14,8 +14,10 @@ table="$here/../SKILL.md"
 platform="$repo/course/platform"
 command -v helm >/dev/null || { echo "error: helm not found" >&2; exit 2; }
 
-apps="$(helm template platform "$platform/apps" -f "$platform/platform-lock.json" --set repoURL=http://example/platform.git --set tailscale.enabled=true --set harnesses.piGo.enabled=true |
-  awk '/^kind: Application/ {a=1} a && /^  name: / {print $2; a=0}' | sort -u)"
+# observability.provider decides which trace-store Applications exist, so the chart is rendered once per provider.
+apps="$(for provider in phoenix tempo langfuse; do
+  helm template platform "$platform/apps" -f "$platform/platform-lock.json" --set repoURL=http://example/platform.git --set tailscale.enabled=true --set harnesses.piGo.enabled=true --set observability.provider="$provider"
+done | awk '/^kind: Application/ {a=1} a && /^  name: / {print $2; a=0}' | sort -u)"
 [ -n "$apps" ] || { echo "error: the app-of-apps rendered no Application" >&2; exit 2; }
 
 # Rows between the two markers: | `application` | wave | `skill` | ...

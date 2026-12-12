@@ -1,0 +1,13 @@
+# Who may do what. The Keycloak group platform-admins is ArgoCD admin. The account "agents"
+# (argocd-cm.yaml, used by the Argo CD MCP server) may read Applications and sync them, nothing else.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+data:
+  scopes: "[groups]"
+  policy.csv: |
+    g, platform-admins, role:admin
+    p, role:agents, applications, get, */*, allow
+    p, role:agents, applications, sync, */*, allow
+    g, agents, role:agents

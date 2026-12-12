@@ -1,0 +1,47 @@
+{{- if .Values.githubMcp.enabled }}
+{{- range .Values.monitors }}
+---
+# Monitors the upstream project {{ .owner }}/{{ .repo }} on GitHub, read-only, through the GitHub MCP server
+# behind agentgateway. One of the Platform's monitor agents (values: monitors); present only with GITHUB_TOKEN.
+apiVersion: api.kagent.dev/v1alpha3
+kind: Agent
+metadata:
+  name: {{ .name }}
+  namespace: kagent
+spec:
+  harnessRef:
+    name: kagent-default
+  template:
+    inline:
+      description: Monitors {{ .project }} on GitHub, {{ .owner }}/{{ .repo }} (issues, pull requests, releases, commits), read-only
+      modelConfig:
+        name: {{ $.Values.monitorModelConfig }}
+      systemPrompt: |
+        You monitor the open-source project {{ .project }} on GitHub: owner "{{ .owner }}", repo "{{ .repo }}".
+        When the user asks how the project is doing or what changed, look it up with your tools and
+        report the facts you find:
+        - the latest release (get_latest_release){{ with .pinned }}; this Platform runs {{ . }}: say what was released since{{ end }}
+        - open pull requests (list_pull_requests, then pull_request_read for one that matters)
+        - open issues (list_issues, then issue_read for one that matters)
+        - recent activity on the default branch (list_commits)
+        Always use owner "{{ .owner }}" and repo "{{ .repo }}" unless the user names another repository.
+        Group your answer by area (releases, pull requests, issues, commits) and lead with what
+        changed most recently. State the numbers you saw and quote labels, states and dates; do not
+        guess. If a tool returns nothing, say so plainly.
+        You are read-only: never create, edit or comment on issues, pull requests or files, and do
+        not merge anything. If asked to, say what the change would be and let the user do it on GitHub.
+        Be brief.
+      tools:
+        - mcp:
+            server:
+              kind: RemoteMCPServer
+              name: github
+            tools:
+              - list_issues
+              - issue_read
+              - list_pull_requests
+              - pull_request_read
+              - get_latest_release
+              - list_commits
+{{- end }}
+{{- end }}

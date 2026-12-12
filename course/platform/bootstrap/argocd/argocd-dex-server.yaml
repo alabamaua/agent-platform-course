@@ -1,0 +1,52 @@
+# Dex opens its Keycloak connector once, when it starts. When Keycloak does not answer at that moment
+# (the first install, or every restart of the node: Docker restart, laptop sleep), the dex process exits with
+# "failed to open all connectors", but ArgoCD's wrapper (argocd-dex rundex) keeps the container Running.
+# The upstream install.yaml sets no probes, so the pod stayed 1/1 and "Log in via Keycloak" failed with
+# "dial tcp ...:5556: connect: connection refused" until someone deleted the pod (seen 2026-12-12).
+# This patch:
+#   - wait-for-keycloak: Dex starts only when the realm's discovery document answers 200
+#   - probes: a Dex that does not listen on 5556 (its HTTPS port, what argocd-server calls) is restarted
+#     by the kubelet and gets no traffic; 5558 is Dex's telemetry port with /healthz
+# ARGOCD_VERSION is replaced by bootstrap.sh with argocd.version of platform-lock.json: the init container
+# uses ArgoCD's own image, which is on the node already and has bash.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-dex-server
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: wait-for-keycloak
+          image: quay.io/argoproj/argocd:ARGOCD_VERSION
+          command:
+            - bash
+            - -c
+            - |
+              host=keycloak-service.keycloak.svc; path=/realms/platform/.well-known/openid-configuration
+              until { exec 3<>"/dev/tcp/$host/8080" &&
+                      printf 'GET %s HTTP/1.0\r\nHost: %s\r\n\r\n' "$path" "$host" >&3 &&
+                      head -n1 <&3 | grep -q ' 200'; } 2>/dev/null; do
+                echo "waiting for http://$host:8080$path"; exec 3>&- 2>/dev/null; sleep 5
+              done
+              echo "Keycloak realm platform answers"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: dex
+          startupProbe:
+            tcpSocket: { port: 5556 }
+            periodSeconds: 3
+            failureThreshold: 20
+          livenessProbe:
+            tcpSocket: { port: 5556 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /healthz/ready, port: 5558 }
+            periodSeconds: 10
+            failureThreshold: 3

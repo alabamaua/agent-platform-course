@@ -11,12 +11,27 @@ demoWorkflow:
   enabled: true
   image: ""
   modelConfig: default-model-config
+# Set by the app-of-apps (observability.provider): where traces are stored. agent-builder gets the
+# trace tools and the instructions of that store.
+traces:
+  provider: phoenix
 # Langfuse's LLM connection to agentgateway (templates/langfuse-llm-connection.yaml). The model names are
 # set by the app-of-apps: the default model and each extra provider's model.
 langfuseLlmConnection:
-  enabled: true
+  # Set by the app-of-apps: true only when observability.provider is langfuse.
+  enabled: false
   provider: agentgateway
   baseUrl: http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1
   models: []
 # Set by the app-of-apps from platform-lock.json (images.tools): the image of the Job above.
 toolsImage: ""
+# Monitor agents (templates/monitors.yaml): one read-only agent per upstream project, on the GitHub MCP
+# server. Rendered only when githubMcp.enabled (bootstrap.sh found GITHUB_TOKEN). "pinned" is set by the
+# app-of-apps from platform-lock.json where the Platform runs that project.
+githubMcp:
+  enabled: false
+monitorModelConfig: default-model-config
+monitors:
+  - { name: monitor-kagent, project: kagent, owner: kagent-dev, repo: kagent, pinned: "" }
+  - { name: monitor-substrate, project: Agent Substrate, owner: agent-substrate, repo: substrate, pinned: "" }
+  - { name: monitor-adk, project: ADK Go, owner: google, repo: adk-go, pinned: "" }
