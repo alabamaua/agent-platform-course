@@ -14,9 +14,9 @@ English: [README.md](README.md). Рішення: ADR-0002, ADR-0003, ADR-0004, A
 | 0 | `namespaces`, `kagent-crds`, `substrate-crds`, `cnpg-operator`, `gateway-api-crds`, `agentgateway-crds`, `keycloak-operator` | namespaces, CRD, оператори |
 | 1 | `substrate-bootstrap`, `sso-secrets` | Job, що створює 5 CA pools Substrate, JWT pool, `actor-id-ca-certs`, ConfigMap `ate-api-authentication` і облікові дані RustFS; Job, що створює OIDC client secrets, cookie secrets і пароль learner. Обидва створюють лише те, чого ще немає |
 | 2 | `substrate-podcert`, `postgres` | pod-certificate controller; три CloudNativePG Cluster (`kagent-pg`, `substrate-pg`, `keycloak-pg`), upstream setup SQL і чотири Secrets із рядками підключення |
-| 3 | `trust-bundle-gate`, `keycloak` | чекає, доки три trust bundles pod-certificate стануть live; Keycloak і realm `platform` (користувач `learner`, група `platform-admins`, один client на кожен UI) |
+| 3 | `trust-bundle-gate` | чекає, доки три trust bundles pod-certificate стануть live |
 | 4 | `substrate-atelet` | агент на вузлі |
-| 5 | `substrate` | control plane Substrate, його gateways і RustFS (bucket `ate-snapshots`) |
+| 5 | `substrate`, `keycloak` | control plane Substrate, його gateways і RustFS (bucket `ate-snapshots`); Keycloak і realm `platform` (користувач `learner`, група `platform-admins`, один client на кожен UI). Keycloak потребує лише waves 1 і 2; він тут, щоб waves Substrate на нього не чекали |
 | 6 | `kagent`, `agentgateway` | kagent із WorkerPool `kagent-default`, трьома типовими Harness і oauth2-proxy перед його UI; контролер gateway |
 | 7 | `agentgateway-routes`, `ingress` | Gateway `agentgateway-proxy`, backend `llm` з маршрутом до обраного провайдера моделі та UI agentgateway за oauth2-proxy; Gateway `platform-ingress` з одним маршрутом на кожен UI |
 
@@ -33,7 +33,9 @@ kind відображає порт `8080` вашої машини на Gateway `
 | `http://argocd.localhost:8080` | ArgoCD | **Log in via Keycloak** (Dex в ArgoCD питає Keycloak); `platform-admins` — адміністратори ArgoCD |
 | `http://kagent.localhost:8080` | UI kagent | Keycloak, через oauth2-proxy |
 | `http://agentgateway.localhost:8080` | адмін-UI agentgateway | Keycloak, через oauth2-proxy |
-| `http://langfuse.localhost:8080` | Langfuse: traces кожного виклику моделі та tool | кнопка **Keycloak** на сторінці входу (Langfuse сам звертається до Keycloak); email `learner@platform.localhost` із тим самим паролем теж працює |
+| `http://phoenix.localhost:8080` | Phoenix: traces кожного виклику моделі та tool (типове сховище traces) | немає |
+| `http://langfuse.localhost:8080` | Langfuse, лише з `OBSERVABILITY_PROVIDER=langfuse` | кнопка **Keycloak** на сторінці входу (Langfuse сам звертається до Keycloak); email `learner@platform.localhost` із тим самим паролем теж працює |
+| `http://tempo.localhost:8080/api/search` | API запитів Tempo, лише з `OBSERVABILITY_PROVIDER=tempo` (без UI) | немає |
 | `http://keycloak.localhost:8080` | Keycloak | адмін-консоль використовує Secret `keycloak/keycloak-initial-admin` |
 | `http://gitea.localhost:8080` | Gitea, Platform repo | користувач `platform`, Secret `gitea/gitea-admin`; не на SSO |
 
@@ -134,7 +136,7 @@ task chat AGENT=agent-builder TASK="Show me the traces of the kagent Session <id
 | Що він має | Навіщо |
 |---|---|
 | system prompt із короткою довідкою про kagent | форми Agent, ModelConfig, RemoteMCPServer, AgentTemplate і EgressPolicy так, як їх використовує ця Platform, і його правила |
-| `kagent-tools`: tools для читання, `k8s_apply_manifest`, `k8s_patch_resource` | щоб дивитися на кластер і створювати об'єкти; tool для видалення немає |
+| `kagent-tools`: лише tools для читання | щоб дивитися на кластер. Із Gitea в кластері він не має tool, що пише в кластер: створює і змінює агентів лише через Git (файл у `components/agents/custom/` або `workflows/`), а потім синхронізує Argo CD. Без цієї Gitea він має ще `k8s_apply_manifest` і `k8s_patch_resource` |
 | `kagent-api-tools` | Sessions і checkpoints |
 | `langfuse`: тринадцять tools для читання | власний MCP-сервер Langfuse (`/api/public/mcp`), через agentgateway, як і решта: traces однієї Session по ходах, метрики, scores |
 | `workflow-validator`: validate, dry run, reference | щоб зібрати workflow-агента: перевіряє документ і проганяє кожен маршрут офлайн, перш ніж щось застосувати, а потім надсилає тестовий хід |
@@ -161,7 +163,7 @@ task push                                                                       
 task chat AGENT=my-agent TASK="Hi"
 ```
 
-Із Gitea в кластері `agent-builder` може зробити це за вас: попросіть його «save it in Git», і він закомітить файл у цю теку через Gitea MCP server (`gitea`, за agentgateway, як і решта tool servers), синхронізує Application `agents` через Argo CD MCP server і повідомить, коли агент буде Ready. `push-to-gitea.sh` копіює такі файли у ваше робоче дерево перед push, тож наступний push їх не видалить.
+Із Gitea в кластері `agent-builder` робить це за вас, і це єдиний спосіб, яким він створює агента: він закомітить файл у цю теку через Gitea MCP server (`gitea`, за agentgateway, як і решта tool servers), синхронізує Application `agents` через Argo CD MCP server і повідомить, коли агент буде Ready. `push-to-gitea.sh` копіює такі файли у ваше робоче дерево перед push, тож наступний push їх не видалить.
 
 ### Demo Workflows
 
@@ -177,6 +179,81 @@ task chat AGENT=writer-critics TASK="Write two sentences about why agents need s
 Попросіть `agent-builder` про власний: "Create a workflow agent named ticket-triage: classify a support message as bug, billing or other, then route to one of three handlers." Він перевіряє документ через workflow validator (той самий образ у режимі `mcp`, за agentgateway), перш ніж його застосувати.
 
 Вимкнути: `agents.demoWorkflow.enabled: false` в `apps/values.yaml`.
+
+### Перевірка стану
+
+([запис]), на кластері, встановленому того дня з нуля: 9 Agents, усі відповіли за 13 с; обмеження 4 с відхилило найповільнішого, як і має бути. Не перевірено: WSL, Linux, Codespace.
+
+`task health` однією командою відповідає на питання «чи з Platform зараз усе гаразд?». Вона перевіряє, що кожен ArgoCD Application має стан Synced і Healthy, що жоден pod не завис і що кожен Agent має стан Ready. Потім надсилає ping кожному Agent: по одному короткому ходу (повторити кодове слово; workflow-агент має дати відповідь), усім одночасно. Agent, який не відповів до кінця SLA, вважається несправним.
+
+У терміналі під час роботи видно невеликий dashboard. У pipe або в CI команда друкує звичайні рядки. В обох випадках наприкінці друкується звіт із `health: OK` або `health: FAIL`, а код виходу ненульовий, якщо щось не пройшло.
+
+```bash
+task health                          # перевірки, потім ping кожного Agent
+task health SLA=60                   # Agent має 60 секунд на відповідь (типово 120)
+task health PARALLEL=3               # щонайбільше 3 ping одночасно (типово: всі)
+task health AGENTS="hello claude"    # ping лише цих
+task health PING=0                   # лише перевірки, без викликів моделі
+task health -- --plain               # звичайні рядки і в терміналі
+```
+
+Один ping це один виклик моделі на Agent (workflow-агент робить кілька). Sessions, які він відкриває, видаляються наприкінці. Потрібні Go, як для `task up-tui`, і закріплений kagent CLI (`task install-kagent`); команда повідомить, якщо знайдений `kagent` має іншу версію. `task test-agents` нижче перевіряє глибше: агенти ще й мають скористатися своїми tools.
+
+### Перевірка кожного агента
+
+([запис]): 11 агентів, 11 пройшли. Не перевірено: WSL, Linux, Codespace.
+
+`task test` перевіряє, що Platform встановлено. `task test-agents` перевіряє, що агенти працюють: дає кожному Agent у `kagent` один справжній хід (нова Session, одне повідомлення, модель і tools за agentgateway) і порівнює відповідь із тим, що цей агент має вміти.
+
+```bash
+task test-agents                              # кожен Agent
+task test-agents AGENTS="k8s-agent llm-router"   # лише ці
+```
+
+| Agent | Що його питають | Проходить, коли |
+|---|---|---|
+| звичайний агент (`claude`, `pi-go`, доданий вами) | повторити кодове слово | відповідь містить кодове слово |
+| `k8s-agent` | скільки nodes і як називається перша | відповідь називає node, яку знає лише його tool |
+| `agent-builder` | які Harnesses існують, нічого не змінюючи | відповідь містить `kagent-default` |
+| `monitor-*` | тег останнього релізу його проєкту | відповідь містить номер версії з GitHub |
+| workflow-агент (Harness `workflow`) | запитання | workflow дає відповідь |
+
+Він друкує по рядку на агента і завершується з ненульовим кодом, якщо хоч один агент не пройшов. Кожен хід викликає вашого провайдера моделі, тож прогін коштує токенів; агент із tools робить кілька викликів моделі.
+
+## Сховище traces: Phoenix, Langfuse або Tempo
+
+([запис]): з `phoenix` тест встановлення пройшов (65 перевірок), а `agent-builder` прочитав trace Session через MCP-сервер Phoenix; з `tempo` тест встановлення пройшов у попередньому вигляді, поруч із Langfuse. Не перевірено: встановлення з нуля з будь-яким провайдером, `langfuse` після цієї зміни (повернення до нього на тому самому кластері не вдалося через його старі томи, див. нижче), WSL, Linux, Codespace.
+
+Platform має одне сховище traces. OTel Collector надсилає в нього кожен trace. Ви обираєте його змінною `OBSERVABILITY_PROVIDER`:
+
+```bash
+OBSERVABILITY_PROVIDER=langfuse task up     # або запишіть у .env; без неї провайдер — phoenix
+```
+
+| Значення | Що ви отримуєте | Де | Вхід | Tool-сервер для агентів | Applications |
+|---|---|---|---|---|---|
+| `phoenix` (типово) | Arize Phoenix: один pod, SQLite на томі, UI для LLM traces | `http://phoenix.localhost:8080` | немає | `phoenix` (`/mcp/phoenix` на gateway) | `phoenix` |
+| `langfuse` | Langfuse з ClickHouse, Valkey, PostgreSQL і bucket; найбільший | `http://langfuse.localhost:8080` | Keycloak | `langfuse` (`/mcp/langfuse`) | `clickhouse-operator`, `langfuse`, Cluster `langfuse-pg` |
+| `tempo` | Grafana Tempo: один pod, найменший, без UI | `http://tempo.localhost:8080/api/search`, `/api/traces/<id>` | немає | немає | `tempo` |
+
+Що залежить від провайдера:
+
+- **Маршрут.** Адресу на точці входу має лише обране сховище.
+- **Tool-сервер.** Agent називає RemoteMCPServer `phoenix` або `langfuse` у `tools`. `agent-builder` отримує tools лише для читання з обраного сховища і читає ними traces Session. З `tempo` жоден агент не може читати traces.
+- **Phoenix тут не має входу**, а його MCP-сервер має tools, що видаляють traces і проєкти. Точка входу слухає лише `127.0.0.1`, а агенти дістаються MCP-сервера лише через gateway з virtual key. Давайте власному агентові перелік назв tools, як у `agent-builder`, а не весь сервер.
+
+**Зміна провайдера на працюючій Platform** запускає нове сховище порожнім; traces не копіюються. ArgoCD видаляє Applications попереднього сховища. Лишаються база `langfuse-pg` і томи ClickHouse та його Keeper. Перш ніж повертатися до `langfuse`, видаліть ці два томи, інакше ClickHouse не стартує ("Not authenticated"):
+
+```bash
+kubectl delete pvc -n langfuse clickhouse-storage-volume-langfuse-clickhouse-0-0-0 clickhouse-storage-volume-langfuse-keeper-0-0
+```
+
+Знайти trace виклику моделі в Tempo:
+
+```bash
+curl -sG http://tempo.localhost:8080/api/search --data-urlencode 'q={ name = "POST /v1/chat/completions" }' | jq '.traces[] | {traceID, rootServiceName, durationMs}'
+curl -s http://tempo.localhost:8080/api/traces/<traceID> | jq '[.batches[].scopeSpans[].spans[].name]'
+```
 
 ## Необов'язково: pi-go Harness
 
@@ -212,6 +289,7 @@ GITHUB_TOKEN=github_pat_... task up     # або запишіть токен у 
 | `AgentgatewayBackend` `mcp-github` і `HTTPRoute` `mcp-github` | `agentgateway-system` | маршрут `/mcp/github` на MCP-listener gateway |
 | RemoteMCPServer `github` | `kagent` | MCP-сервер, який Agent називає в `tools`; він вказує на gateway |
 | tool `github` в Agent `claude` і AgentTemplate `pi-go` | `kagent` | власні агенти Platform отримують його без додаткових кроків |
+| Agents `monitor-kagent`, `monitor-substrate`, `monitor-adk` | `kagent` | три агенти лише для читання, кожен стежить за одним upstream-проєктом (`kagent-dev/kagent`, `agent-substrate/substrate`, `google/adk-go`): релізи, pull requests, issues, commits. Спробуйте `task chat AGENT=monitor-kagent TASK="What was released since the version this Platform runs?"` |
 
 Використовуйте fine-grained токен лише з тими репозиторіями та правами, які потрібні агентам: кожен агент із цим tool діє від імені цього токена.
 
@@ -314,11 +392,13 @@ Agent обирає провайдера через `modelConfig.name`, напр�
 | `platform-lock.json` | єдиний lock-файл: kind, ArgoCD, Keycloak, версії та digests чартів, допоміжні образи, контрольні суми `kubectl-ate` і kagent CLI, порт хоста |
 | `kind/` | конфігурація кластера (Kubernetes 1.37, без feature gates, порт хоста 8080) і запасний варіант для 1.35 |
 | `bootstrap/bootstrap.sh` | єдині імперативні кроки: кластер, proxy ARP, ArgoCD і його налаштування SSO, Gitea, Secret із ключем провайдера, кореневий Application |
+| `bootstrap/argocd/` | ArgoCD у тому вигляді, в якому його запускає Platform, як kustomize overlay: upstream manifest закріпленої версії плюс конфігурація Platform (URL, Dex connector для Keycloak, health checks, RBAC, Dex чекає на Keycloak). `bootstrap.sh` застосовує його за один раз. `ARGOCD_RENDER_ONLY=1 ./bootstrap/bootstrap.sh` друкує його |
+| `bootstrap/health.sh` | перевірка стану, яку запускає `task health` |
 | `bootstrap/push-to-gitea.sh` | знову надсилає робочу теку в Gitea, коли ви змінили файл |
 | `bootstrap/install-kubectl-ate.sh` | встановлює на вашу машину закріплений `kubectl-ate` із перевіркою контрольної суми |
 | `bootstrap/install-kagent-cli.sh` | встановлює закріплений kagent CLI (checksum з lock-файлу) |
 | `bootstrap/kagent-cli.sh` | виконує одну команду kagent CLI через port-forward до контролера kagent |
-| `Taskfile.yml` | короткі назви для перелічених скриптів: `task up`, `task status`, `task urls`, `task push`, `task test`; kagent CLI (`task agents`, `task chat`, `task sessions`) і встановлення закріплених інструментів (`task install`). Taskfile у корені репозиторію запускає їх звідти |
+| `Taskfile.yml` | короткі назви для перелічених скриптів: `task up`, `task status`, `task urls`, `task push`, `task health`, `task test`; kagent CLI (`task agents`, `task chat`, `task sessions`) і встановлення закріплених інструментів (`task install`). Taskfile у корені репозиторію запускає їх звідти |
 | `apps/` | app-of-apps: один ArgoCD `Application` на компонент, упорядковані за sync wave; версії беруться з lock-файлу |
 | `components/` | те, на що вказують Applications, коли це не upstream-чарт |
 

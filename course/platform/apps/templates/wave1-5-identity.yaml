@@ -1,5 +1,9 @@
 # Identity (ADR-0004): wave 1 the secrets nobody keeps in Git -> wave 2 the database (in the postgres
-# Application) -> wave 3 Keycloak and the realm "platform".
+# Application) -> wave 5 Keycloak and the realm "platform".
+# Keycloak needs only waves 1 and 2, and takes the longest to start of everything here (about 45 s,
+# measured 2026-12-12). It is in wave 5, beside the Substrate control plane, so that the Substrate chain
+# (waves 3 to 5) does not wait for it. What needs Keycloak comes after: kagent's and agentgateway's
+# oauth2-proxy (waves 6 and 7). ArgoCD's Dex waits for the realm by itself (bootstrap/argocd).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 {{ include "platform.meta" (dict "name" "sso-secrets" "wave" 1) }}
@@ -16,7 +20,7 @@ spec:
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
-{{ include "platform.meta" (dict "name" "keycloak" "wave" 3) }}
+{{ include "platform.meta" (dict "name" "keycloak" "wave" 5) }}
 spec:
   project: default
   destination: { server: https://kubernetes.default.svc, namespace: keycloak }
@@ -24,6 +28,5 @@ spec:
     {{- include "platform.path" (dict "root" . "path" "components/keycloak") | nindent 4 }}
     helm:
       valuesObject:
-        toolsImage: {{ .Values.images.tools }}
         realm: {{ .Values.access.realm }}
   {{- include "platform.sync" (dict "prune" false) | nindent 2 }}

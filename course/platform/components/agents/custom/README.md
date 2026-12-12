@@ -16,4 +16,4 @@ Rules for a file here:
 - Name tool servers that go through agentgateway: `kagent-tools`, `kagent-api-tools`, `langfuse`, `gitea` (with the Gitea in the cluster), and `github` when it is on.
 - The file is not a Helm template: write plain YAML.
 
-The agent `agent-builder` writes such a file for you. With the Gitea in the cluster it can also commit the file to this folder of the Platform repo itself (ask it to "save it in Git"); `push-to-gitea.sh` copies such files into your working tree before it pushes, so they are not lost. An agent it only applied to the cluster is not in Git and is lost with the cluster.
+The agent `agent-builder` writes such a file for you. With the Gitea in the cluster it commits the file to this folder of the Platform repo itself, and that is the only way it creates an agent (it has no tool that writes to the cluster); `push-to-gitea.sh` copies such files into your working tree before it pushes, so they are not lost. An agent that someone applied to the cluster by hand is not in Git and is lost with the cluster.

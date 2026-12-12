@@ -1,3 +1,8 @@
+# argocd-cm: the URL, the Dex connector for Keycloak, the account for agents and three health checks.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cm
 # ArgoCD does not rate the health of a child Application by default, so sync waves between Applications
 # would not wait. This check restores it (ArgoCD docs, "App of Apps" health assessment).
 data:
@@ -34,6 +39,14 @@ data:
         hs.status = "Progressing"
         hs.message = "waiting for sync"
       end
+      -- A child whose own sync is still running can pass through Degraded while its parts start
+      -- (seen 2026-12-12 with keycloak). Reported as Degraded it fails the root's sync, which then
+      -- sits out a retry backoff. While the child still syncs it is Progressing; once its sync has
+      -- ended, Degraded is passed on.
+      if hs.status == "Degraded" and obj.status.operationState ~= nil and obj.status.operationState.phase == "Running" then
+        hs.status = "Progressing"
+        hs.message = "still syncing: " .. hs.message
+      end
     end
     return hs
   # ArgoCD has no built-in health for the Keycloak Operator's objects; without these two checks the
@@ -51,12 +64,21 @@ data:
       end
     end
     return hs
+  # The operator (26.8.2, KeycloakRealmImportController) sets HasErrors also while it only waits for
+  # Keycloak: "No existing Deployment found, waiting for it to be created" and "Deployment not yet ready".
+  # Those two are Progressing here. Reported as Degraded they failed the sync of the keycloak Application
+  # and of the root, and each then sat out a retry backoff (20 s each, seen 2026-12-12). Any other
+  # error ("Import Job failed", "Error performing operations") is Degraded.
   resource.customizations.health.k8s.keycloak.org_KeycloakRealmImport: |
     hs = { status = "Progressing", message = "waiting for the realm import" }
     if obj.status ~= nil and obj.status.conditions ~= nil then
       for _, c in ipairs(obj.status.conditions) do
         if c.type == "HasErrors" and c.status == "True" then
-          hs.status = "Degraded"; hs.message = c.message or ""; return hs
+          local m = c.message or ""
+          if string.find(m, "waiting for it to be created", 1, true) or string.find(m, "not yet ready", 1, true) then
+            hs.status = "Progressing"; hs.message = m; return hs
+          end
+          hs.status = "Degraded"; hs.message = m; return hs
         end
         if c.type == "Done" and c.status == "True" then
           hs.status = "Healthy"; hs.message = "realm imported"

@@ -1,5 +1,4 @@
 # Set by the app-of-apps from platform-lock.json.
-toolsImage: ""
 realm: platform
 # What the browser calls. Pods call the Service instead (http://keycloak-service.keycloak.svc:8080);
 # Keycloak answers both with the same issuer (hostname.backchannelDynamic).

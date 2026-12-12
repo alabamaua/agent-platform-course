@@ -35,17 +35,19 @@ Every Application has one skill that says how the component is installed here, h
 | `ingress` | 7 | `agentgateway-platform` |
 | `keycloak-operator` | 0 | `keycloak-sso` |
 | `sso-secrets` | 1 | `keycloak-sso` |
-| `keycloak` | 3 | `keycloak-sso` |
+| `keycloak` | 5 | `keycloak-sso` |
 | `clickhouse-operator` | 1 | `langfuse-selfhost` |
 | `observability` | 6 | `langfuse-selfhost` |
 | `langfuse` | 7 | `langfuse-selfhost` |
 | `otel-collector` | 7 | `otel-collector` |
+| `tempo` | 2 | `otel-collector` |
+| `phoenix` | 2 | `otel-collector` |
 | `harnesses` | 7 | `kagent-platform` |
 | `tailscale-operator` | 1 | `tailscale-addon` |
 | `tailscale` | 8 | `tailscale-addon` |
 <!-- coverage:end -->
 
-`tailscale-operator` and `tailscale` are optional: they exist only when `tailscale.enabled` is true. `harnesses` is optional too (`harnesses.piGo.enabled` or `harnesses.claude.enabled`). The coverage script renders with both on.
+`tailscale-operator` and `tailscale` are optional: they exist only when `tailscale.enabled` is true. `harnesses` is optional too (`harnesses.piGo.enabled` or `harnesses.claude.enabled`). The trace store is chosen by `observability.provider`: `phoenix` (the default) gives the Application `phoenix`, `tempo` gives `tempo`, and `langfuse` gives `clickhouse-operator` and `langfuse` (and the Cluster `langfuse-pg` in `postgres`, the bucket objects in `observability`). Exactly one set exists. The coverage script renders with the options on and once per provider.
 
 A new Application is not done until it has a row here and its skill names it. `scripts/check-skill-coverage.sh` renders the app-of-apps and fails on an Application without a row, a row without a skill, a skill that never names its Application, or a row for an Application that is gone. Run it after any change to `course/platform/apps/templates/`.
 
@@ -53,7 +55,7 @@ A new Application is not done until it has a row here and its skill names it. `s
 
 1. **Pin every source.** A chart is `targetRevision: "<exact version>"` from `platform-lock.json`; a remote kustomize base uses `?ref=<tag>`; an image uses a tag from the lock file, never `latest`. Why: a floating upstream changes what a Git revision means. (best_practices, "immutable manifests")
 2. **One Application per component, one wave per dependency.** Put CRDs and operators before the CRs that use them, and namespaces before everything. Waves are integers, default 0, negative allowed; Argo waits 2 s between waves. (sync-waves)
-3. **Waves between Applications need the Application health check** in `argocd-cm` (`bootstrap/argocd-cm-patch.yaml`). Argo removed that check in 1.8. It must also report `Progressing` while the child's sync operation is running, or a wave can move on while a hook Job is still running. (health, cluster-bootstrapping)
+3. **Waves between Applications need the Application health check** in `argocd-cm` (`bootstrap/argocd/argocd-cm.yaml`). Argo removed that check in 1.8. It must also report `Progressing` while the child's sync operation is running, or a wave can move on while a hook Job is still running. (health, cluster-bootstrapping)
 4. **Keep the sync policy uniform** via `platform.sync`: `automated` + `selfHeal`, `ServerSideApply=true`, `retry`. `prune: false` only where deleting loses data (CRDs, databases, namespaces), and say why in a comment. (sync-options)
 5. **Protect data from Application deletion too.** `prune: false` does not stop `resources-finalizer` from deleting resources when the Application is deleted. Put `argocd.argoproj.io/sync-options: Delete=false` (and `Prune=false` or `Prune=confirm`) on CRDs, Namespaces and database `Cluster` objects. (sync-options)
 6. **Hooks are idempotent and bounded.** Every hook Job: `hook-delete-policy: BeforeHookCreation`, `backoffLimit`, **`activeDeadlineSeconds`**, no unbounded `until` loop. A hook that never ends blocks the sync, and every later wave. (sync-waves, helm "Hook Tips")
@@ -61,11 +63,12 @@ A new Application is not done until it has a row here and its skill names it. `s
 8. **Secrets never go in Git, and Argo never needs them.** Create them on the destination cluster (operator or hook) and keep them untracked, so prune cannot touch them. Pin chart-generated random values, or `OutOfSync` forever. (secret-management, helm "Random Data")
 9. **Fields a controller owns go in `ignoreDifferences`** (and `RespectIgnoreDifferences=true` if sync would overwrite them): HPA replicas, webhook `caBundle`, operator-defaulted CR fields. None exist in the repo today. (diffing, sync-options)
 10. **Namespaces: one place.** `CreateNamespace=false` is deliberate; `components/namespaces` owns them, at the first wave. Do not also `kubectl create namespace` in a script for a namespace listed there. (sync-options)
-11. **Custom health for CRs Argo does not know** (Keycloak, KeycloakRealmImport today). A CR without a health check is `Healthy` the moment it exists, so the next wave starts too early. (health)
+11. **Custom health for CRs Argo does not know** (Keycloak, KeycloakRealmImport today). A CR without a health check is `Healthy` the moment it exists, so the next wave starts too early. (health) **A custom check must report waiting as `Progressing`, never as `Degraded`.** While a sync waits for a resource's health, `Degraded` fails the operation, and the retry then waits out its backoff (10 s, doubling, up to 2 min): the realm import's "Deployment not yet ready" cost 20 s twice per install until its check was changed. Read the operator's source for the messages it puts into an error condition before mapping that condition to `Degraded`.
 12. **App-of-apps is an admin tool.** Whoever can push to the Platform repo can create an Application in any Project. Keep every Application's `project` visible in review. `default` Project is accepted for the local learner cluster only. (cluster-bootstrapping)
 13. **Revision.** The root tracks `HEAD` or `main` on purpose (the learner edits and pushes). If you need a frozen install, pass a commit SHA as `PLATFORM_REPO_REVISION`. (cluster-bootstrapping, best_practices)
 14. **Leave room for controllers.** Do not put `replicas` in Git for anything an autoscaler or operator manages. (best_practices, "Leaving room for imperativeness")
 15. **Update the component's skill in the same change.** Add or correct the row in the table above and the skill's own tables, then run `scripts/check-skill-coverage.sh`. A skill that describes last week's values is worse than none.
+16. **A wave lasts as long as its slowest Application, so place slow ones by what they need.** Every wave waits for all of its Applications to be Healthy. Put a slow Application in the earliest wave whose predecessors it really needs, and beside other slow ones: Phoenix (30 s, needs only its namespace) is in wave 2 beside the databases, and Keycloak (45 s, needs waves 1 and 2) is in wave 5 beside `substrate`, not in wave 3 where it held up `atelet`. Measure before and after: the controller's log lines `Updated health status` give each Application's time, and `Running -> Failed` shows a sync that fell into a retry.
 
 ## Prefer declarative operators over Jobs and shell
 

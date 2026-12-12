@@ -26,7 +26,13 @@ virtualKeys:
   secretName: virtual-keys                    # agentgateway-system: what the Gateway accepts
   clientSecret: agentgateway-virtual-keys     # kagent: what ModelConfigs and RemoteMCPServers name
 # Langfuse's own MCP server (/api/public/mcp). The Secret holds the project's secret key (sso-secrets Job).
+# Phoenix's own MCP server (/mcp on its UI port). No key: Phoenix runs with auth off here.
+# Set by the app-of-apps: true when observability.provider is phoenix.
+phoenixMcp:
+  enabled: true
 langfuseMcp:
+  # Set by the app-of-apps: true when observability.provider is langfuse.
+  enabled: false
   secretName: langfuse-mcp-key
 # The workflow validator: the workflow-agent image (harnesses.workflowAgent in platform-lock.json).
 workflowValidator:

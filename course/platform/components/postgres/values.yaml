@@ -23,6 +23,5 @@ plainDatabases:
   - name: keycloak-pg
     namespace: keycloak
     database: keycloak
-  - name: langfuse-pg
-    namespace: langfuse
-    database: langfuse
+# Set by the app-of-apps: true when observability.provider is langfuse. Adds langfuse-pg (namespace langfuse, database langfuse).
+langfuse: false

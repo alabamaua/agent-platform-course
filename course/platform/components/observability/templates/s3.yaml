@@ -1,3 +1,4 @@
+{{- if .Values.langfuse }}
 # Langfuse keeps its blobs in the Platform's one S3 store (ADR-0010): the RustFS that the Substrate chart
 # runs in ate-system. That namespace denies all ingress by default, so Langfuse needs a rule of its own.
 apiVersion: networking.k8s.io/v1
@@ -118,3 +119,4 @@ spec:
                 echo "waiting for the S3 store ($i/30)"; sleep 2
               done
               echo "the S3 store did not answer"; exit 1
+{{- end }}

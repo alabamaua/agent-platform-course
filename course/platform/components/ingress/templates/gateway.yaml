@@ -35,6 +35,18 @@ spec:
 {{- if .Values.gitea }}
 {{- $routes = append $routes (dict "host" "gitea.localhost" "namespace" "gitea" "service" "gitea" "port" 3000) }}
 {{- end }}
+{{- if .Values.langfuse }}
+{{- /* Langfuse has its own sign-in page (Keycloak, or learner@platform.localhost). */}}
+{{- $routes = append $routes (dict "host" "langfuse.localhost" "namespace" "langfuse" "service" "langfuse-web" "port" 3000) }}
+{{- end }}
+{{- if .Values.phoenix }}
+{{- /* Phoenix runs without sign-in: the listener is on 127.0.0.1 only (kind/kind-config.yaml). */}}
+{{- $routes = append $routes (dict "host" "phoenix.localhost" "namespace" "observability" "service" "phoenix-svc" "port" 6006) }}
+{{- end }}
+{{- if .Values.tempo }}
+{{- /* Tempo's query API (no UI): /api/search, /api/traces/<id>. */}}
+{{- $routes = append $routes (dict "host" "tempo.localhost" "namespace" "observability" "service" "tempo" "port" 3200) }}
+{{- end }}
 {{- range $r := $routes }}
 ---
 apiVersion: gateway.networking.k8s.io/v1

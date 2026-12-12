@@ -42,6 +42,7 @@ spec:
       valuesObject:
         toolsImage: {{ .Values.images.tools }}
         postgresImage: {{ .Values.images.postgres }}
+        langfuse: {{ eq .Values.observability.provider "langfuse" }}
   # prune stays off: a pruned Cluster takes its data with it.
   {{- include "platform.sync" (dict "prune" false) | nindent 2 }}
 ---
@@ -76,6 +77,11 @@ spec:
           region: us-east-1
           pathStyle: true
           credentialsSecret: rustfs-credentials
+        # atelet used 62Mi with five idle workers (2026-12-12); the chart asks for 256Mi.
+        atelet:
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: "2", memory: 1Gi }
   {{- include "platform.sync" (dict "prune" true) | nindent 2 }}
 ---
 apiVersion: argoproj.io/v1alpha1
@@ -97,12 +103,31 @@ spec:
           clientCertificates:
             enabled: false
         ateApi:
+          # Two replicas that use about 50Mi each (2026-12-12); the chart asks for 256Mi each.
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "2", memory: 1Gi }
           authorization:
             bootstrapOwners:
               {{- toYaml $owners | nindent 14 }}
+        # The controller and the two network proxies used 17 to 20Mi each (2026-12-12); the chart asks
+        # for 128Mi each. Only the requests are lower; the limits are the chart's.
+        ateController:
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: "1", memory: 512Mi }
         atenetRouter:
+          agentgateway:
+            resources:
+              requests: { cpu: 100m, memory: 64Mi }
+              limits: { cpu: "2", memory: 1Gi }
           ingressAllowedSPIFFEIDs:
             - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+        atenetEgress:
+          agentgateway:
+            resources:
+              requests: { cpu: 50m, memory: 64Mi }
+              limits: { cpu: "2", memory: 1Gi }
         credentialProvider:
           namespacePolicies:
             - atespace: kagent

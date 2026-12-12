@@ -1,0 +1,7 @@
+# Plain http behind the Gateway platform-ingress: the browser reaches ArgoCD on localhost only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-cmd-params-cm
+data:
+  server.insecure: "true"

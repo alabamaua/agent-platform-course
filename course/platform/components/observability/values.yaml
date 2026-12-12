@@ -1,4 +1,6 @@
 # Set by the app-of-apps from platform-lock.json (images.tools).
 image: ""
+# True when observability.provider is langfuse: the bucket and the rule that lets Langfuse reach RustFS.
+langfuse: false
 bucket: langfuse
 s3Endpoint: http://rustfs.ate-system.svc.cluster.local:9000

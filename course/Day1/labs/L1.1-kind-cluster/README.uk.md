@@ -18,7 +18,7 @@ export OLLAMA_API_KEY=...        # or OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_
 
 Тримайте ключ у своїй оболонці або в `course/platform/.env` (див. `.env.example`; Git його ігнорує). Він ніколи не потрапляє у файл у Git.
 
-Скрипт виконує єдині імперативні кроки Platform, приблизно за півтори хвилини:
+Скрипт виконує єдині імперативні кроки Platform, приблизно за хвилину:
 
 1. `kind create cluster --name platform` на `kindest/node:v1.37.0` з [`kind/kind-config.yaml`](../../../platform/kind/kind-config.yaml). Feature gates немає: Kubernetes 1.37 надає `ClusterTrustBundle` і `PodCertificateRequest` у `certificates.k8s.io/v1`. Конфігурація відображає порт `8080` вашої машини (лише `127.0.0.1`) у кластер.
 2. `sysctl -w net.ipv4.conf.all.proxy_arp=1` на кожному вузлі. Це потрібно для трафіку між pod у gVisor, а kind цього не вмикає.
@@ -39,18 +39,18 @@ kubectl --context kind-platform get applications -n argocd -w      # or: task wa
 |---|---|---|
 | -1 | `namespaces` | кожен namespace Platform |
 | 0 | `kagent-crds`, `substrate-crds`, `gateway-api-crds`, `agentgateway-crds`, `cnpg-operator`, `keycloak-operator`, `cert-manager`, `metrics-server` | CRD та оператори |
-| 1 | `substrate-bootstrap`, `sso-secrets`, `clickhouse-operator` | два Jobs, що створюють те, чого ніколи не має бути в Git: CA pools і JWT pool Substrate; OIDC client secrets, пароль learner і virtual keys для gateway. Обидва створюють лише те, чого немає |
-| 2 | `substrate-podcert`, `postgres` | pod-certificate controller; Clusters CloudNativePG `kagent-pg`, `substrate-pg`, `keycloak-pg` і `langfuse-pg` |
-| 3 | `trust-bundle-gate`, `keycloak` | Job, що чекає на три live ClusterTrustBundles; Keycloak і realm `platform` |
+| 1 | `substrate-bootstrap`, `sso-secrets` | два Jobs, що створюють те, чого ніколи не має бути в Git: CA pools і JWT pool Substrate; OIDC client secrets, пароль learner і virtual keys для gateway. Обидва створюють лише те, чого немає |
+| 2 | `substrate-podcert`, `postgres`, `phoenix` | pod-certificate controller; Clusters CloudNativePG `kagent-pg`, `substrate-pg` і `keycloak-pg`; Phoenix, сховище traces (йому більше нічого не потрібно, тому він стартує рано) |
+| 3 | `trust-bundle-gate` | Job, що чекає на три live ClusterTrustBundles |
 | 4 | `substrate-atelet` | DaemonSet `atelet` |
-| 5 | `substrate` | control plane Substrate, його gateways, RustFS і bucket `ate-snapshots` |
+| 5 | `substrate`, `keycloak` | control plane Substrate, його gateways, RustFS і bucket `ate-snapshots`; Keycloak і realm `platform` (йому потрібні лише waves 1 і 2, і він стартує тут, щоб waves Substrate на нього не чекали) |
 | 6 | `kagent`, `agentgateway`, `observability` | контролер і UI kagent, WorkerPool `kagent-default`, три Harness; контролер gateway; bucket для Langfuse |
-| 7 | `agentgateway-routes`, `ingress`, `langfuse`, `otel-collector` | Gateway `agentgateway-proxy` з моделями, маршрутами MCP і virtual keys; Gateway `platform-ingress` з одним маршрутом на кожен UI; Langfuse; OTel Collector |
+| 7 | `agentgateway-routes`, `ingress`, `otel-collector` | Gateway `agentgateway-proxy` з моделями, маршрутами MCP і virtual keys; Gateway `platform-ingress` з одним маршрутом на кожен UI; OTel Collector |
 | 8 | `agents` | власний Agent Platform, `agent-builder` |
 
-Це 26 Applications і кореневий `platform`: 27 рядків. Увімкнені вами опції додають ще (`harnesses`, `tailscale-operator`, `tailscale`).
+Це 25 Applications і кореневий `platform`: 26 рядків. `phoenix` — сховище traces. З `OBSERVABILITY_PROVIDER=langfuse` його місце займають `clickhouse-operator` (wave 1) і `langfuse` (wave 7), а `postgres` додає Cluster `langfuse-pg`: на один рядок більше. З `tempo` його місце у wave 2 займає `tempo`. Увімкнені вами опції додають ще (`harnesses`, `tailscale-operator`, `tailscale`).
 
-Перше встановлення завантажує кілька гігабайтів і триває близько десяти хвилин на швидкому з'єднанні. Після нього вузол використовує близько 7 GiB пам'яті.
+Перше встановлення завантажує кілька гігабайтів. На швидкому з'єднанні від запуску скрипта до стану Healthy в усіх Applications минуло від чотирьох з половиною до п'яти з половиною хвилин (три прогони 2026-12-12, macOS arm64); розраховуйте на десять. Після нього вузол використовує близько 6 GiB пам'яті.
 
 ## Частина C — вхід
 
@@ -65,7 +65,7 @@ kubectl --context kind-platform get secret platform-realm-secrets -n keycloak -o
 | `http://argocd.localhost:8080` | **Log in via Keycloak**, користувач `learner` | Applications. Ви адміністратор, бо `learner` входить до групи `platform-admins` |
 | `http://kagent.localhost:8080` | **Sign in with SSO**; Keycloak не питає вдруге | UI kagent з вашим іменем |
 | `http://agentgateway.localhost:8080` | нічого робити не треба: сесія Keycloak використовується повторно | admin UI gateway: listeners, routes, models, policies |
-| `http://langfuse.localhost:8080` | кнопка **Keycloak** | Langfuse, куди надходять traces |
+| `http://phoenix.localhost:8080` | немає | Phoenix, куди надходять traces (з `OBSERVABILITY_PROVIDER=langfuse`: `http://langfuse.localhost:8080`, кнопка **Keycloak**) |
 | `http://gitea.localhost:8080/platform/platform` | для читання вхід не потрібен | Platform repo, який читає ArgoCD |
 
 Це і є single sign-on: один вхід у Keycloak, чотири застосунки. ArgoCD питає Keycloak через власний Dex, UI kagent і UI agentgateway стоять за oauth2-proxy, а Langfuse питає Keycloak сам.
@@ -137,7 +137,7 @@ ArgoCD на `http://argocd.localhost:8080`, вхід як `learner`, кожен 
 | `kind create cluster` падає з "port is already allocated" | Щось на вашій машині займає `127.0.0.1:8080`. Знайдіть це через `lsof -iTCP:8080 -sTCP:LISTEN`, зупиніть і запустіть скрипт знову. Два кластери Platform на одній машині неможливі |
 | `bootstrap.sh` зупиняється на "ArgoCD" | Завантаження зависло. Запустіть його знову: кожен крок безпечно повторювати |
 | `platform` показує `ComparisonError … failed to list refs` | ArgoCD не може прочитати Platform repo. `kubectl --context kind-platform get pods -n gitea`, потім `./bootstrap/push-to-gitea.sh` |
-| "Log in via Keycloak" повертає помилку одразу після встановлення | Dex стартував раніше, ніж з'явився realm. `kubectl --context kind-platform get job argocd-sso-reload -n keycloak`; коли він завершиться, спробуйте знову |
+| "Log in via Keycloak" повертає помилку одразу після встановлення | Dex в ArgoCD стартує лише тоді, коли відповідає realm Keycloak. `kubectl --context kind-platform get pods -n argocd -l app.kubernetes.io/name=argocd-dex-server`; коли pod має стан `1/1`, спробуйте знову |
 | Браузер не відкриває `kagent.localhost` | Використовуйте Chrome, Edge або Firefox. З термінала `curl -s -o /dev/null -w '%{http_code}\n' http://keycloak.localhost:8080/realms/platform` має надрукувати `200` |
 | `Application` у waves 1–5 лишається `Progressing` | `kubectl get clustertrustbundles`; `kubectl logs job/substrate-bootstrap -n ate-system`. **Ніколи** не видаляйте Secrets із pools: кожен підписаний ними сертифікат перестане працювати |
 | Pod у gVisor не бачать один одного | `docker exec platform-control-plane sysctl net.ipv4.conf.all.proxy_arp` має надрукувати `1` |
