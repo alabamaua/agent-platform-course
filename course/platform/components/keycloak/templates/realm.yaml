@@ -1,7 +1,8 @@
 {{- $secret := "platform-realm-secrets" }}
 {{- $groups := dict "name" "groups" "protocol" "openid-connect" "protocolMapper" "oidc-group-membership-mapper" "config" (dict "claim.name" "groups" "full.path" "false" "id.token.claim" "true" "access.token.claim" "true" "userinfo.token.claim" "true") }}
 # The realm is created once (ADR-0004): KeycloakRealmImport never updates an existing realm.
-# Later changes to clients and roles go through keycloak-config-cli, which is not built yet.
+# Later changes to clients and roles go through keycloak-config-cli, which is not built yet. Two settings
+# are brought to an older realm by the Job in realm-settings.yaml: bruteForceProtected and the client langfuse.
 apiVersion: k8s.keycloak.org/v2alpha1
 kind: KeycloakRealmImport
 metadata:
@@ -67,6 +68,7 @@ spec:
         protocolMappers:
           - {{ toJson $groups }}
       # Langfuse signs the learner in itself (its Keycloak provider), without oauth2-proxy.
+      # The same client is in realm-settings.yaml, for a realm made before this one was here: change both.
       - clientId: langfuse
         name: Langfuse
         protocol: openid-connect

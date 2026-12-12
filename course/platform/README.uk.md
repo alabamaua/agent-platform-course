@@ -242,7 +242,7 @@ OBSERVABILITY_PROVIDER=langfuse task up     # або запишіть у .env; �
 - **Tool-сервер.** Agent називає RemoteMCPServer `phoenix` або `langfuse` у `tools`. `agent-builder` отримує tools лише для читання з обраного сховища і читає ними traces Session. З `tempo` жоден агент не може читати traces.
 - **Phoenix тут не має входу**, а його MCP-сервер має tools, що видаляють traces і проєкти. Точка входу слухає лише `127.0.0.1`, а агенти дістаються MCP-сервера лише через gateway з virtual key. Давайте власному агентові перелік назв tools, як у `agent-builder`, а не весь сервер.
 
-**Зміна провайдера на працюючій Platform** запускає нове сховище порожнім; traces не копіюються. ArgoCD видаляє Applications попереднього сховища. Лишаються база `langfuse-pg` і томи ClickHouse та його Keeper. Перш ніж повертатися до `langfuse`, видаліть ці два томи, інакше ClickHouse не стартує ("Not authenticated"):
+**Зміна провайдера на працюючій Platform** запускає нове сховище порожнім; traces не копіюються. ArgoCD видаляє Applications попереднього сховища. **Коли ви йдете з Phoenix, його том видаляється: traces, evaluators, datasets і prompts зникають назавжди**, а повернення до `phoenix` запускає порожній Phoenix. Те саме стосується traces у Tempo. Коли ви йдете з Langfuse, лишаються база `langfuse-pg` і томи ClickHouse та його Keeper. Перш ніж повертатися до `langfuse`, видаліть ці два томи, інакше ClickHouse не стартує ("Not authenticated"):
 
 ```bash
 kubectl delete pvc -n langfuse clickhouse-storage-volume-langfuse-clickhouse-0-0-0 clickhouse-storage-volume-langfuse-keeper-0-0

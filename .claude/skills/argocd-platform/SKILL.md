@@ -80,7 +80,7 @@ A hook Job is the last resort. Before writing one, check the table. Versions are
 | A value derived from other secrets (DSN, `Basic base64(pk:sk)`) | `ExternalSecret` `target.template` | - |
 | Copy a Secret to another namespace | ESO `SecretStore` with the `kubernetes` provider (`remoteNamespace`) + `ExternalSecret`, or `PushSecret` | - |
 | A database, a schema, a login role | CloudNativePG `Database` (`schemas`) and `Cluster.spec.managed.roles` (`passwordSecret` is `kubernetes.io/basic-auth`, `inRoles`) | Default privileges (`ALTER DEFAULT PRIVILEGES`) and `REVOKE` have no CR: a SQL-only Job without `kubectl` is acceptable |
-| Realm, clients, users | Keycloak Operator `Keycloak` + `KeycloakRealmImport` (import once) | Day-2 realm changes need `keycloak-config-cli`; not built |
+| Realm, clients, users | Keycloak Operator `Keycloak` + `KeycloakRealmImport` (import once) | Day-2 realm changes need `keycloak-config-cli`; not built. Until then the Job `keycloak-realm-settings` brings two settings to an older realm (`keycloak-sso`, rule 1) |
 | Restart a Deployment when a Secret or ConfigMap changes | Stakater Reloader 2.2.21 annotation; or the Helm chart's checksum annotation | - |
 | Argo CD's own config (`argocd-cm`, `-rbac-cm`, `-cmd-params-cm`) | Values of the `argo/argo-cd` chart (10.20.2 = Argo CD v3.6.3 when read; the pin is now v3.6.4, check the chart version in `platform-lock.json`) or a kustomize overlay, applied once by the bootstrap and then owned by an `argocd` Application | The very first install (Argo cannot install itself) |
 | Git server for the Platform repo | Gitea chart 12.7.0 (`gitea.admin.existingSecret`) | The first apply and the first push (Argo cannot install the server it reads from) |

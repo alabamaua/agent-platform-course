@@ -1,0 +1,112 @@
+# Two realm settings for a realm that already exists.
+#
+# KeycloakRealmImport only creates a realm; it never updates one. A Platform installed before these two
+# settings were added to realm.yaml keeps a realm without them, and no later sync brings them:
+#   - bruteForceProtected, without which accounts are never locked after wrong passwords;
+#   - the OIDC client "langfuse", without which the sign-in to Langfuse ends in "client_not_found".
+#     It is only needed, and only created, when Langfuse is the trace store.
+# The Job below runs after every sync of this Application and adds what is missing, through Keycloak's
+# Admin API. It changes nothing else: an existing client is left as it is, and a realm that has both
+# settings is only read. On a new install the realm import has already set both, so the Job only reads.
+#
+# A hook is not part of what ArgoCD compares, so a change to the Job alone starts no sync. The script and
+# the client are therefore in the ConfigMap, which ArgoCD does compare: a change to the script, or a
+# change of the trace store to Langfuse (which adds the client to the ConfigMap), makes the Application
+# OutOfSync, and the sync that follows runs the Job. Nothing secret is in Git:
+# the admin login is the operator's Secret keycloak-initial-admin, the client secret is in
+# platform-realm-secrets (from the sso-secrets Job, which adds the key to an older Secret too).
+# The client below must stay the same as the one in realm.yaml.
+{{- $url := .Values.apps.langfuse }}
+{{- $client := dict "clientId" "langfuse" "name" "Langfuse" "protocol" "openid-connect" "publicClient" false "standardFlowEnabled" true "directAccessGrantsEnabled" false "redirectUris" (list (printf "%s/api/auth/callback/keycloak" $url)) "webOrigins" (list $url) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm-settings
+  namespace: keycloak
+data:
+  {{- if .Values.langfuseClient.enabled }}
+  langfuse-client.json: {{ toJson $client | quote }}
+  {{- end }}
+  apply.sh: |
+    set -eu
+    umask 077
+    work="$(mktemp -d)"
+    trap 'rm -rf "$work"' EXIT
+    keycloak=http://keycloak-service.keycloak.svc:8080
+    realm="$keycloak/admin/realms/$KEYCLOAK_REALM"
+
+    # The admin token goes into a file that curl reads as a header, so it is never an argument.
+    curl -fsS --max-time 10 \
+      --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
+      --data-urlencode username@/credentials/admin/username \
+      --data-urlencode password@/credentials/admin/password \
+      "$keycloak/realms/master/protocol/openid-connect/token" |
+      jq -er '.access_token | select(type == "string" and length > 0) | "Authorization: Bearer " + .' > "$work/auth"
+
+    # 1. Brute-force protection: switched on when it is off, then read back.
+    protected() { curl -fsS --max-time 10 -H "@$work/auth" "$realm" | jq -er '.bruteForceProtected | select(type == "boolean")'; }
+    if [ "$(protected)" = true ]; then
+      echo "realm $KEYCLOAK_REALM: brute-force protection is on"
+    else
+      code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -H "@$work/auth" -H 'content-type: application/json' \
+        -X PUT --data-binary '{"bruteForceProtected":true}' "$realm")"
+      [ "$code" = 204 ] || { echo "Keycloak answered HTTP $code to the realm update" >&2; exit 1; }
+      [ "$(protected)" = true ] || { echo "realm $KEYCLOAK_REALM: brute-force protection is still off" >&2; exit 1; }
+      echo "realm $KEYCLOAK_REALM: brute-force protection switched on"
+    fi
+
+    # 2. The client "langfuse": created when it is missing, and only when Langfuse is the trace store.
+    [ -f /config/langfuse-client.json ] || exit 0
+    count="$(curl -fsS --max-time 10 -H "@$work/auth" "$realm/clients?clientId=langfuse" |
+      jq -er 'map(select(.clientId == "langfuse")) | length')"
+    if [ "$count" -gt 0 ]; then
+      echo "realm $KEYCLOAK_REALM: the client langfuse exists"
+      exit 0
+    fi
+    jq -ce --rawfile secret /credentials/langfuse/client-secret \
+      'select(($secret | length) > 0) | . + {secret: $secret}' /config/langfuse-client.json > "$work/client"
+    code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -H "@$work/auth" -H 'content-type: application/json' \
+      --data-binary "@$work/client" "$realm/clients")"
+    [ "$code" = 201 ] || { echo "Keycloak answered HTTP $code to the new client" >&2; exit 1; }
+    echo "realm $KEYCLOAK_REALM: the client langfuse created"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-realm-settings
+  namespace: keycloak
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 180
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: apply
+          image: {{ required "toolsImage is required" .Values.toolsImage | quote }}
+          command: ["/bin/sh", "/config/apply.sh"]
+          env:
+            - { name: KEYCLOAK_REALM, value: {{ .Values.realm | quote }} }
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: admin, mountPath: /credentials/admin, readOnly: true }
+            {{- if .Values.langfuseClient.enabled }}
+            - { name: langfuse, mountPath: /credentials/langfuse, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: keycloak-realm-settings }
+        - name: admin
+          secret:
+            secretName: keycloak-initial-admin
+            items: [{ key: username, path: username }, { key: password, path: password }]
+        {{- if .Values.langfuseClient.enabled }}
+        - name: langfuse
+          secret:
+            secretName: platform-realm-secrets
+            items: [{ key: LANGFUSE_CLIENT_SECRET, path: client-secret }]
+        {{- end }}

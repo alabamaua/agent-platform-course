@@ -29,4 +29,7 @@ spec:
     helm:
       valuesObject:
         realm: {{ .Values.access.realm }}
+        toolsImage: {{ .Values.images.tools }}
+        langfuseClient:
+          enabled: {{ eq .Values.observability.provider "langfuse" }}
   {{- include "platform.sync" (dict "prune" false) | nindent 2 }}
