@@ -46,8 +46,6 @@ Status of the three parts below: `observed` 2026-12-11 from scratch, install tes
 
 **Admin UI.** `AgentgatewayParameters` `agentgateway-proxy` sets `rawConfig.config.adminAddr: "0.0.0.0:15000"`; Service `agentgateway-admin`; a NetworkPolicy admits any pod on ports 80 and 8080 and only `agentgateway-ui-oauth2-proxy` on 15000; the oauth2-proxy Deployment (image `images.oauth2Proxy`) signs the learner in at Keycloak with the Secret `agentgateway-ui-oauth2-proxy`. In this (xDS, read-only) mode the UI has no MCP pages: MCP servers show under Routes only (`ui/src/components/Shell.tsx` at `v1.8.1`, `hasMcp: !dumpMode`).
 
-**Request log**. The same `rawConfig` sets `config.logging.database.url: sqlite:///tmp/request-log.db` and `frontendPolicies.accessLog.database.llm` (value `requestLog.llm`: `full` or `metadata`). The UI pages `/ui/llm/logs` and `/ui/llm/analytics` then have data; the menu does not link them in this mode. The file is in the pod's `emptyDir`: the log is lost when the pod is replaced, and a change of `rawConfig` replaces the pod. No cost catalog is set, so Cost is empty. Do not move the gateway to standalone to get the fuller menu: the models, policies and routes are CRDs under ArgoCD.
-
 ## Rules that bite
 
 1. **The gateway holds the provider keys; clients hold virtual keys.** A provider key is never in Git, in a ModelConfig or in `kagent`. To change the key or the provider, run `bootstrap.sh` again with the new variable; it rewrites the Secret and the root Application's `model.provider`. A virtual key opens the gateway only.

@@ -12,19 +12,6 @@ spec:
   rawConfig:
     config:
       adminAddr: "0.0.0.0:15000"
-      # The request log: one record per model call (status, model, tokens, duration). With it the UI
-      # pages /ui/llm/logs and /ui/llm/analytics have data. In this (Kubernetes) mode the UI's menu
-      # does not link them; open them by address. SQLite in the pod's /tmp (an emptyDir): the log is
-      # empty again after the pod is replaced, and each replica would keep its own.
-      logging:
-        database:
-          url: "sqlite:///tmp/request-log.db"
-    # "full" also stores the prompt and the answer of each call, so the Logs page shows the
-    # conversation. "metadata" stores none of the text. The policy CRD has no field for this.
-    frontendPolicies:
-      accessLog:
-        database:
-          llm: {{ .Values.requestLog.llm }}
 ---
 apiVersion: v1
 kind: Service

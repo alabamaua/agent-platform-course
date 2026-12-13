@@ -25,18 +25,7 @@ One model endpoint for all agents; the gateway holds the provider keys, maps ali
 6. Replace `openai-secret` with a wrong value (command in `test.sh`) and repeat.
 7. Point kagent at the gateway: `kubectl apply -f k8s/03-kagent-modelconfig.yaml`; create an Agent that uses `gateway-llm` and send one message.
 
-## Part D — read the calls in the gateway's UI
-The Platform's gateway keeps a request log: one record per model call. Two pages of its UI read it. In Kubernetes mode the menu does not link them, so open them by address (the Keycloak session from Day 1 is reused).
-
-1. Open `http://agentgateway.localhost:8080/ui/llm/logs`. Find the calls of Part C: the 401 answers of the broken primary, then the 200 of the fallback. Each row has the status, the model, the provider, the duration and the tokens in and out. Open a row to read the prompt and the answer.
-2. Filter by HTTP status to see only the failures. Count them: is it the `consecutiveFailures` of your policy?
-3. Open `http://agentgateway.localhost:8080/ui/llm/analytics`. Group by provider, then by model: how many tokens did each one take in the last hour?
-4. Say what is missing. The Cost column is empty: this gateway has no price list for the models. The log is a SQLite file inside the gateway's pod: after the pod is replaced the log starts empty. The durable record of a call is its trace (Day 4).
-
-Standalone (Parts A and B) shows the same two pages in the menu, under LLM, when the config file names a database (`config.database.url`).
-
 ## Checkpoint
-- [ ] In the Logs page you can point at the last failed call of the primary and the first call the fallback answered.
 - [ ] Alias `smart` answers through the gateway without a provider key in kagent.
 - [ ] With the primary broken, the same request still succeeds; you can say which provider answered and why (eviction after N failures, for D seconds).
 - [ ] `kubectl get modelconfig gateway-llm` shows the object accepted.
