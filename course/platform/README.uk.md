@@ -264,6 +264,8 @@ curl -s http://tempo.localhost:8080/api/traces/<traceID> | jq '[.batches[].scope
 - **Проєкт називається `kagent`.** OTel Collector записує кожен span у проєкт Phoenix `kagent`, названий за namespace, у якому живуть агенти (`observability.phoenix.project` в `apps/values.yaml`). Відкрийте `http://phoenix.localhost:8080/projects`.
 - **Phoenix може викликати моделі.** Custom provider з назвою `agentgateway` (Phoenix: Settings, AI Providers) спрямовує playground Phoenix і LLM judges через agentgateway, з власним virtual key Phoenix. Його список моделей це типова модель і модель кожного додаткового провайдера. Він створюється як код, так само як підключення Langfuse: ConfigMap із запитом і Job, який надсилає його до API Phoenix після кожного sync (`components/agents/templates/phoenix-llm-provider.yaml`). Phoenix не зберігає жодного ключа провайдера.
 - **`evals-agent` налаштовує оцінювання.** Попросіть його в kagent UI, наприклад: "Add an LLM judge named answers-question: does the reply answer the user's last message, labels yes and no." Він дивиться на справжні spans, пропонує оцінювання, чекає на ваше «так», створює його через tool server Phoenix і повідомляє, що зміг перевірити. Він створює два види: code evaluator (функція Python у sandbox Phoenix) і LLM judge (prompt на моделі провайдера `agentgateway`).
+- **Встановлено п'ять типових evaluators.** Вони оцінюють відповіді кожного агента з першої ж: три code evaluators (`answer_substance`: у фінальній відповіді є справжній текст; `session_turn_integrity`: відповідь належить до Session і має повідомлення користувача; `tool_call_failed`: tool відповів помилкою) і два LLM judges зі своїми prompts (`answers_question`: чи відповідає відповідь на останнє повідомлення користувача; `follows_instructions`: чи лишається відповідь у межах system prompt агента). Це файли в Git (`components/agents/files/phoenix-evaluators/`, перелік у `components/agents/values.yaml`, розділ `phoenixEvaluators`), і Job повертає їх після кожної синхронізації (`components/agents/templates/phoenix-evaluators.yaml`), тож вони переживають новий том Phoenix. Judge коштує один виклик моделі на кожну оцінену відповідь, тому judges оцінюють одну відповідь із десяти; змініть частку або вимкніть judge у Phoenix (Evaluators), і це збережеться. Щоб назавжди змінити prompt judge або код evaluator, відредагуйте файл і виконайте `task push`.
+- **`evals-agent` може їх покращувати.** Він читає власні skills Phoenix за потреби (пошук типових збоїв, перевірка judge за вашими мітками, порівняння experiments). Запитайте, наприклад: "Can we trust the judge answers_question? Tell me what you need from me."
 
 Що варто знати:
 
@@ -363,7 +365,7 @@ curl -s http://127.0.0.1:8081/v1/models -H "Authorization: Bearer $KEY" | jq -r 
 | OpenAI | `openai` | `OPENAI_API_KEY` | `gpt-5.4-mini` | власний хост OpenAI |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | власний хост Anthropic |
 | Google AI Studio | `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` | власний хост Google |
-| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-oss-120b` | `openrouter.ai`, префікс шляху `/api/v1` |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | `meta/muse-ember-1.1:free` | `openrouter.ai`, префікс шляху `/api/v1` |
 
 Таблиця — це `model.providers` у `apps/values.yaml`. Ollama Cloud не має безкоштовного тарифу (найдешевший план — $20 на місяць); решта чотири беруть плату за використання.
 
@@ -388,7 +390,7 @@ Observed 2026-12-07 на запущеному кластері kind `platform` (
 | OpenAI | маршрут дійшов до OpenAI; на тестовому акаунті не було кредитів (HTTP 429 `insufficient_quota`): відповідь **не** спостерігали |
 | Anthropic | маршрут дійшов до Anthropic; тестовий ключ був недійсний (HTTP 401 `invalid x-api-key`): відповідь **не** спостерігали |
 
-ID моделей за замовчуванням для OpenAI, Google і OpenRouter бачили в списку моделей кожного провайдера 2026-12-07; `claude-haiku-5-5` не звіряли. Повний тест встановлення після цієї зміни не перезапускали; його останній прогін (50 PASS) ішов з Ollama Cloud.
+ID моделей за замовчуванням для OpenAI і Google бачили в списку моделей кожного провайдера 2026-12-07, для OpenRouter (`meta/muse-ember-1.1:free`) — 2026-12-13; `claude-haiku-5-5` не звіряли. Повний тест встановлення після цієї зміни не перезапускали; його останній прогін (50 PASS) ішов з Ollama Cloud.
 
 ### Більше одного провайдера
 

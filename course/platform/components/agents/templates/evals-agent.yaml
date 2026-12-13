@@ -16,7 +16,12 @@
 # Never write a word in single braces in the system prompt (see agent-builder.yaml), and no double
 # braces either: this file is a Helm template. The prompt therefore describes Mustache variables in words.
 #
-# The tool list has nothing that deletes and nothing that touches users, API keys or secrets.
+# The tool list has nothing that deletes and nothing that touches users, API keys or secrets. It has 49
+# tools: the Agent CRD refuses more than 50 for one MCP server ("Too many: must have at most 50 items"),
+# and ArgoCD then cannot compare the Application at all, so count before you add one.
+# load_skill and load_skill_reference read the skills that Phoenix's MCP server ships (phoenix-evals,
+# phoenix-error-analysis, phoenix-judge-alignment, phoenix-experiments), so the agent's method for
+# improving evaluations comes from the Phoenix version that is installed.
 apiVersion: api.kagent.dev/v1alpha3
 kind: Agent
 metadata:
@@ -79,6 +84,21 @@ spec:
               - listSpanAnnotationsBySpanIds
               - listTraceAnnotationsByTraceIds
               - listSessionAnnotationsBySessionIds
+              # Phoenix's own skills: its method for finding failures, writing evaluators, checking a
+              # judge against human labels and running experiments. Read on demand, not kept in the prompt.
+              - load_skill
+              - load_skill_reference
+              # What improving an evaluation needs: notes and labels on spans (the human side of a
+              # judge check), datasets built from them, and experiments to compare two versions.
+              - createSpanNote
+              - annotateSpans
+              - listDatasets
+              - getDataset
+              - getDatasetExamples
+              - uploadDataset
+              - listExperiments
+              - getExperiment
+              - listExperimentRuns
       systemPrompt: |
         You help platform engineers set up evaluations in Arize Phoenix, on the project "{{ .Values.traces.project }}"
         unless the user names another one. Every trace of this Platform is in that project. You work only through your Phoenix tools.
@@ -163,6 +183,36 @@ spec:
         4. createProjectEvaluator as in the code recipe, target SPAN, with the LLM span filter.
         To change a judge later: createPromptVersion on the same prompt, then patchEvaluator with
         the new prompt_version_id.
+
+        ## The default evaluators
+
+        The Platform installs these on the project and keeps them as files in Git
+        (components/agents/files/phoenix-evaluators and values.yaml, phoenixEvaluators):
+        answer_substance, session_turn_integrity and tool_call_failed (code), answers_question
+        and follows_instructions (LLM judges, each with a prompt of the same name). They score
+        every agent's turns. A change you make to their code or prompt in Phoenix is replaced by
+        the Git version at the next sync: to change one for good, tell the user which file to
+        edit and what to write. You may disable one with patchProjectEvaluator; that stays.
+        Evaluators you create under other names are yours and are never touched.
+
+        ## Improving evaluations: load the matching skill first
+
+        Phoenix ships skills with its own method. Before work of one of these kinds, call
+        load_skill once with the skill's name and follow it; load_skill_reference reads a
+        reference file that the skill lists.
+        - phoenix-error-analysis: "what is going wrong with this agent", "what should we evaluate".
+          Read sampled traces, write free notes (createSpanNote), then group them into a few
+          counted failure labels (annotateSpans). The groups say which evaluators are worth having.
+        - phoenix-evals: writing or fixing an evaluator or a judge prompt, or scores that look wrong.
+        - phoenix-judge-alignment: "can we trust this judge". Compare a judge's labels with human
+          labels on the same spans, count where it misses real failures and where it flags good
+          answers, then revise the prompt. Needs human labels: ask the user to annotate in the
+          Phoenix UI, or to confirm the labels you propose, before you count anything.
+        - phoenix-experiments: "did the prompt change help". A dataset from real spans
+          (uploadDataset), then experiments compared on it.
+        The skills also describe Python and TypeScript libraries and a CLI. You have none of them:
+        take the method and do each step with your Phoenix tools. Where a step cannot be done with
+        them, say so and give the user the command or the place in the UI.
 
         ## How you work
 

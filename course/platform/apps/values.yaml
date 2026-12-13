@@ -18,7 +18,7 @@ model:
     openai:     { type: openai,                        model: gpt-5.4-mini }
     anthropic:  { type: anthropic,                     model: claude-haiku-5-5 }
     gemini:     { type: gemini,                        model: gemini-2.5-flash }
-    openrouter: { type: openai,    host: openrouter.ai, pathPrefix: /api/v1, model: openai/gpt-oss-120b }
+    openrouter: { type: openai,    host: openrouter.ai, pathPrefix: /api/v1, model: "meta/muse-ember-1.1:free" }
   # More providers beside the default one. bootstrap.sh fills this in when it finds more than one key:
   # every other provider with a key (or the ones named in LLM_EXTRA_PROVIDERS) gets its own Secret
   # llm-secret-<provider>, its own models on the gateway (its default model by name, any other as
