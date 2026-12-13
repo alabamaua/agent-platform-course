@@ -77,6 +77,15 @@ phoenixEvaluators:
       filter: "span_kind == 'TOOL' and 'execute_tool' in name"
       direction: MINIMIZE
       labels: [{ label: "true", score: 1 }, { label: "false", score: 0 }]
+    # Every model call that went through agentgateway, whichever agent or Harness made it. This is the only
+    # evaluator that also sees the agents claude and pi-go: their Harnesses send no spans of their own, so
+    # the gateway's span of the model call is all Phoenix has of them, and it carries no text.
+    - name: model_call_outcome
+      description: The outcome of one model call through agentgateway. failed when the provider answered HTTP 400 or more, truncated when the answer was cut at the token limit, else ok.
+      target: SPAN
+      filter: "span_kind == 'LLM' and 'POST /v1/' in name"
+      direction: MAXIMIZE
+      labels: [{ label: "ok", score: 1 }, { label: "truncated", score: 0.5 }, { label: "failed", score: 0 }]
     # A judge: does the agent's final answer answer the user's last message?
     - name: answers_question
       type: llm
