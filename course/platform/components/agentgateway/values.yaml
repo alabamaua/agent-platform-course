@@ -21,6 +21,10 @@ gatewayUrl: http://agentgateway-proxy.agentgateway-system.svc.cluster.local
 # The listener for MCP servers. Its own port: see templates/gateway.yaml.
 mcp:
   port: 8080
+# The request log behind the UI pages /ui/llm/logs and /ui/llm/analytics (templates/ui.yaml).
+# llm: full stores the prompt and the answer of every call; metadata stores status, model, tokens and time only.
+requestLog:
+  llm: full
 # Virtual keys (templates/virtual-keys.yaml). Both Secrets are made by the sso-secrets Job.
 virtualKeys:
   secretName: virtual-keys                    # agentgateway-system: what the Gateway accepts

@@ -361,7 +361,7 @@ elif [[ "$obs_provider" == phoenix ]]; then
     record FAIL 5c-phoenix-host "UI HTTP $code, projects: ${projects:-none}"
   # The default evaluators (components/agents, phoenix-evaluators.yaml): each one attached to the traces project.
   attached="$(curl -fsS --max-time 10 "http://phoenix.localhost:$PORT/v1/projects/kagent/evaluators?limit=1000" 2>/dev/null | jq -r '[.data[].name] | sort | join(",")' 2>/dev/null)"
-  missing=""; for e in answer_substance session_turn_integrity tool_call_failed model_call_outcome answers_question follows_instructions; do [[ ",$attached," == *",$e,"* ]] || missing+="$e "; done
+  missing=""; for e in answer_substance session_turn_integrity tool_call_failed model_call_outcome answers_question follows_instructions harness_answers_question; do [[ ",$attached," == *",$e,"* ]] || missing+="$e "; done
   [[ -z "$missing" ]] && record PASS 5c-phoenix-evaluators "project kagent has the default evaluators ($attached)" ||
     record FAIL 5c-phoenix-evaluators "missing on project kagent: ${missing}(Job phoenix-evaluators in observability; attached: ${attached:-none})"
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://langfuse.localhost:$PORT/")"

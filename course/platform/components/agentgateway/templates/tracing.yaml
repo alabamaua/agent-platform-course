@@ -19,3 +19,10 @@ spec:
       protocol: GRPC
       # Start a trace for a request that carries none; without it a call from curl leaves no span.
       randomSampling: "true"
+      # The text of a model call, on the gateway's span. Two Harnesses (claude, pi-go) send no spans of
+      # their own, so this span is the only place Phoenix can read what such an agent was asked and what
+      # it answered; Phoenix's evaluators for those agents run on it (components/agents, phoenixEvaluators).
+      attributes:
+        add:
+          - { name: gen_ai.input.messages, expression: "llm.prompt" }
+          - { name: gen_ai.output.messages, expression: "llm.completion" }

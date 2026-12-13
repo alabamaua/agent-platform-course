@@ -29,8 +29,10 @@ data:
   {{- $files := list "py" }}
   {{- if eq (.type | default "code") "llm" }}{{ $files = list "system.md" "user.md" }}{{ end }}
   {{- $name := .name }}
+  {{- /* "promptFrom" lets a judge use another judge's prompt files: the same criterion on other spans. */}}
+  {{- $src := .promptFrom | default .name }}
   {{- range $files }}
-  {{ $name }}.{{ . }}: {{ required (printf "files/phoenix-evaluators/%s.%s is missing" $name .) ($.Files.Get (printf "files/phoenix-evaluators/%s.%s" $name .)) | quote }}
+  {{ $name }}.{{ . }}: {{ required (printf "files/phoenix-evaluators/%s.%s is missing" $src .) ($.Files.Get (printf "files/phoenix-evaluators/%s.%s" $src .)) | quote }}
   {{- end }}
   {{- end }}
   apply.sh: |
