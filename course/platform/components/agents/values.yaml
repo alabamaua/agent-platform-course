@@ -97,16 +97,16 @@ phoenixEvaluators:
       direction: MAXIMIZE
       labels: [{ label: "yes", score: 1 }, { label: "no", score: 0 }]
       mapping:
+        system: metadata.attributes.gen_ai.system_instructions
         input: metadata.attributes.gen_ai.input.messages
         output: metadata.attributes.gen_ai.output.messages
-    # The same judge for the two agents whose Harnesses send no spans of their own, on the gateway's span
+    # The same criterion for the two agents whose Harnesses send no spans of their own, on the gateway's span
     # of their model call (components/agentgateway, tracing.yaml writes the prompt and the answer on it).
     # claude is the only caller of /v1/messages; pi-go is recognised by the first words of its system prompt.
     # Sampling is 1: these agents answer rarely, and this is the only evaluator that reads their text.
     # The judges' own calls also pass the gateway: a filter that matched them would judge its own verdicts.
     - name: harness_answers_question
       type: llm
-      promptFrom: answers_question
       description: LLM judge for the agents claude and pi-go, on the gateway's span of the model call. Yes when the final answer addresses the user's last message.
       target: SPAN
       filter: "span_kind == 'LLM' and ((name == 'POST /v1/messages' and attributes['llm']['finish_reason'] == 'end_turn') or (name == 'POST /v1/chat/completions' and attributes['llm']['finish_reason'] == 'stop' and 'You are pi-go' in attributes['gen_ai']['input']['messages']))"
