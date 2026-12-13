@@ -1,0 +1,186 @@
+{{- if and .Values.phoenixLlmProvider.enabled .Values.phoenixEvaluators.enabled }}
+# Phoenix's default evaluators, as code: what you would otherwise create under Evaluators, or ask the
+# Agent evals-agent for. Phoenix runs each on every new span that matches its filter, whichever agent
+# made it, and writes the label as an annotation named after the evaluator. Two kinds
+# (files/phoenix-evaluators/):
+#   - code: a Python function, <name>.py, run in Phoenix's sandbox. No model call.
+#   - llm:  a judge. Its prompt is <name>.system.md and <name>.user.md, kept in Phoenix as a prompt of the
+#           same name. It runs on a model of the custom provider "{{ .Values.phoenixLlmProvider.name }}" (phoenix-llm-provider.yaml),
+#           so through agentgateway, and costs one model call for every span it scores.
+#
+# Phoenix keeps evaluators in its own volume, and that volume is new after a fresh install and after the
+# trace store was changed away from Phoenix and back. The Job below runs after every sync of this
+# Application and brings the defaults back:
+#   - an evaluator that is missing is created; one that exists gets a new version when its code, or its
+#     judge prompt or model, differs from what is here, so Git wins;
+#   - an evaluator that is not attached to the project is attached; one that is attached keeps what you
+#     set in Phoenix (enabled or not, the sampling rate) and gets its filter and mapping from Git.
+# It deletes nothing, and it does not touch evaluators that are not in the list.
+# The list, the code and the script are in the ConfigMap, so a change to any of them is a change ArgoCD
+# sees. Rendered only with observability.provider phoenix.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: phoenix-evaluators
+  namespace: observability
+data:
+  evaluators.json: {{ dict "project" .Values.traces.project "sandbox" .Values.phoenixEvaluators.sandbox "provider" .Values.phoenixLlmProvider.name "model" (.Values.phoenixLlmProvider.models | first | default "") "evaluators" .Values.phoenixEvaluators.evaluators | toJson | quote }}
+  {{- range .Values.phoenixEvaluators.evaluators }}
+  {{- $files := list "py" }}
+  {{- if eq (.type | default "code") "llm" }}{{ $files = list "system.md" "user.md" }}{{ end }}
+  {{- $name := .name }}
+  {{- /* "promptFrom" lets a judge use another judge's prompt files: the same criterion on other spans. */}}
+  {{- $src := .promptFrom | default .name }}
+  {{- range $files }}
+  {{ $name }}.{{ . }}: {{ required (printf "files/phoenix-evaluators/%s.%s is missing" $src .) ($.Files.Get (printf "files/phoenix-evaluators/%s.%s" $src .)) | quote }}
+  {{- end }}
+  {{- end }}
+  apply.sh: |
+    set -eu
+    api="${PHOENIX_API:-http://phoenix-svc.observability.svc.cluster.local:6006}"
+    cfg="${CONFIG_DIR:-/config}"
+    # call METHOD PATH [BODY-FILE]: prints the answer, fails on anything but 2xx
+    call() {
+      if [ -n "${3:-}" ]; then set -- "$1" "$2" -H 'content-type: application/json' --data-binary "@$3"; fi
+      method="$1"; path="$2"; shift 2
+      code="$(curl -sS --max-time 30 -o /tmp/answer -w '%{http_code}' -X "$method" "$api$path" "$@")"
+      case "$code" in 2*) cat /tmp/answer ;; *) echo "Phoenix answered HTTP $code to $method $path: $(head -c 400 /tmp/answer)" >&2; return 1 ;; esac
+    }
+    # Phoenix may still be starting on a first install: wait for it, but not for ever.
+    i=0
+    until call GET /v1/projects >/dev/null 2>&1; do
+      i=$((i + 1)); [ "$i" -lt 36 ] || { echo "Phoenix did not answer at $api" >&2; exit 1; }
+      sleep 5
+    done
+    project="$(jq -r .project "$cfg/evaluators.json")"
+    # The project appears with its first trace. On a new install there may be none yet.
+    if ! call GET /v1/projects | jq -e --arg p "$project" 'any(.data[]; .name == $p)' >/dev/null; then
+      jq -nc --arg p "$project" '{name: $p}' > /tmp/body && call POST /v1/projects /tmp/body >/dev/null
+      echo "project $project created"
+    fi
+    sandbox_name="$(jq -r .sandbox "$cfg/evaluators.json")"
+    sandbox="$(call GET '/v1/sandbox_configs?language=PYTHON' |
+      jq -r --arg n "$sandbox_name" '[.data[] | select(.name == $n and .is_usable) | .id] | first // empty')"
+    [ -n "$sandbox" ] || { echo "Phoenix has no usable sandbox named $sandbox_name" >&2; exit 1; }
+    call GET "/v1/projects/$project/evaluators?limit=1000" > /tmp/attached
+
+    # A judge needs the custom provider's id and a model it serves.
+    provider_name="$(jq -r .provider "$cfg/evaluators.json")"; model="$(jq -r .model "$cfg/evaluators.json")"
+    provider="$(call GET /v1/custom_model_providers |
+      jq -r --arg n "$provider_name" '[.data[] | select(.name == $n) | .id] | first // empty')"
+
+    # judge_version NAME: writes the prompt version a judge needs to /tmp/version. Phoenix scores nothing
+    # unless the version carries a tool named like the evaluator's output, with a "label" enum.
+    judge_version() {
+      printf '%s' "$e" | jq -c --arg model "$model" --arg provider "$provider" \
+        --rawfile system "$cfg/$1.system.md" --rawfile user "$cfg/$1.user.md" '{
+          description: "Managed by the agents Application of the Platform: a change made here is replaced at the next sync",
+          model_provider: "OPENAI", model_name: $model, custom_provider_id: $provider,
+          template_type: "CHAT", template_format: "MUSTACHE",
+          invocation_parameters: {type: "openai", openai: {temperature: 0}},
+          template: {type: "chat", messages: [{role: "system", content: $system}, {role: "user", content: $user}]},
+          tools: {type: "tools", tool_choice: {type: "specific_function", function_name: .name},
+            tools: [{type: "function", function: {name: .name, description: .description,
+              parameters: {type: "object", required: ["label", "explanation"], properties: {
+                label: {type: "string", enum: [.labels[].label]},
+                explanation: {type: "string", description: "One sentence: why this label"}}}}}]}}' > /tmp/version
+    }
+    # What makes two prompt versions the same for this Job: the model, the provider and the messages.
+    same='{model_name, custom_provider_id, messages: [.template.messages[] | {role, content: (.content | if type == "array" then map(.text // "") | join("") else . end)}]}'
+
+    jq -c '.evaluators[]' "$cfg/evaluators.json" | while read -r e; do
+      name="$(printf '%s' "$e" | jq -r .name)"
+      kind="$(printf '%s' "$e" | jq -r '.type // "code"')"
+      outputs="$(printf '%s' "$e" | jq -c '[{name, type: "CATEGORICAL", optimization_direction: .direction, values: .labels}]')"
+      call GET "/v1/evaluators?name=$name" > /tmp/found
+      id="$(jq -r '.data[0].id // empty' /tmp/found)"
+      if [ "$kind" = llm ]; then
+        [ -n "$provider" ] || { echo "Phoenix has no custom model provider named $provider_name (Job phoenix-llm-provider)" >&2; exit 1; }
+        [ -n "$model" ] || { echo "no model for the judges: phoenixLlmProvider.models is empty" >&2; exit 1; }
+        judge_version "$name"
+        # The prompt of the same name: made when missing, a new version when it differs.
+        code="$(curl -sS --max-time 30 -o /tmp/latest -w '%{http_code}' "$api/v1/prompts/$name/latest")"
+        if [ "$code" = 404 ]; then
+          printf '%s' "$e" | jq -c --slurpfile v /tmp/version '{prompt: {name, description}, version: $v[0]}' > /tmp/body
+          version="$(call POST /v1/prompts /tmp/body | jq -r .data.id)"
+          echo "judge $name: prompt created"
+        elif [ "$code" = 200 ]; then
+          version="$(jq -r .data.id /tmp/latest)"
+          if [ "$(jq -c ".data | $same" /tmp/latest)" != "$(jq -c "$same" /tmp/version)" ]; then
+            jq -c '{version: .}' /tmp/version > /tmp/body
+            version="$(call POST "/v1/prompts/$name/versions" /tmp/body | jq -r .data.id)"
+            echo "judge $name: new prompt version from Git"
+          fi
+        else
+          echo "Phoenix answered HTTP $code to GET /v1/prompts/$name/latest: $(head -c 400 /tmp/latest)" >&2; exit 1
+        fi
+        if [ -z "$id" ]; then
+          printf '%s' "$e" | jq -c --arg v "$version" --argjson outputs "$outputs" '{type: "llm", name, description,
+            prompt: {selector: {type: "version", prompt_version_id: $v}}, output_configs: $outputs}' > /tmp/body
+          id="$(call POST /v1/evaluators /tmp/body | jq -r .data.id)"
+          echo "evaluator $name: created (judge on $model)"
+        elif jq -e --arg v "$version" '.data[0].prompt | tostring | contains($v)' /tmp/found >/dev/null; then
+          echo "evaluator $name: exists, same prompt"
+        else
+          jq -nc --arg v "$version" '{type: "llm", prompt: {selector: {type: "version", prompt_version_id: $v}}}' > /tmp/body
+          call PATCH "/v1/evaluators/$id" /tmp/body >/dev/null
+          echo "evaluator $name: now on the new prompt version"
+        fi
+      elif [ -z "$id" ]; then
+        printf '%s' "$e" | jq -c --arg sandbox "$sandbox" --argjson outputs "$outputs" --rawfile code "$cfg/$name.py" '{type: "code", name, description,
+          language: "PYTHON", sandbox_config_id: $sandbox, source_code: $code,
+          input_mapping: {literal_mapping: {}, path_mapping: {input: "input", output: "output"}},
+          output_configs: $outputs}' > /tmp/body
+        id="$(call POST /v1/evaluators /tmp/body | jq -r .data.id)"
+        echo "evaluator $name: created"
+      elif jq -e --rawfile code "$cfg/$name.py" '.data[0].source_code == $code' /tmp/found >/dev/null; then
+        echo "evaluator $name: exists, same code"
+      else
+        jq -nc --rawfile code "$cfg/$name.py" '{source_code: $code}' > /tmp/body
+        call POST "/v1/evaluators/$id/versions" /tmp/body >/dev/null
+        echo "evaluator $name: new version from Git"
+      fi
+      # Where the evaluator's inputs come from in the span: "mapping" of the entry, else Phoenix's default.
+      mapping="$(printf '%s' "$e" | jq -c 'if .mapping then {literal_mapping: {}, path_mapping: .mapping} else null end')"
+      attached="$(jq -c --arg n "$name" '[.data[] | select(.name == $n)][0] // empty' /tmp/attached)"
+      if [ -z "$attached" ]; then
+        printf '%s' "$e" | jq -c --arg id "$id" --argjson m "$mapping" '{name, evaluator_id: $id, evaluation_target: .target,
+          sampling_rate: (.sampling // 1), filter_condition: .filter} + (if $m then {input_mapping: $m} else {} end)' > /tmp/body
+        call POST "/v1/projects/$project/evaluators" /tmp/body >/dev/null
+        echo "evaluator $name: attached to $project ($(printf '%s' "$e" | jq -r .target))"
+      elif printf '%s' "$attached" | jq -e --argjson e "$e" --argjson m "$mapping" \
+          '.filter_condition == $e.filter and (.input_mapping // null) == $m' >/dev/null; then
+        echo "evaluator $name: attached to $project already"
+      else
+        # The filter and the mapping are Git's. Whether it is enabled, and its sampling rate, are yours.
+        printf '%s' "$e" | jq -c --argjson m "$mapping" '{filter_condition: .filter, input_mapping: $m}' > /tmp/body
+        call PATCH "/v1/project_evaluators/$(printf '%s' "$attached" | jq -r .id)" /tmp/body >/dev/null
+        echo "evaluator $name: filter and mapping on $project set from Git"
+      fi
+    done
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: phoenix-evaluators
+  namespace: observability
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: apply
+          image: {{ required "toolsImage is required" .Values.toolsImage | quote }}
+          command: ["/bin/sh", "/config/apply.sh"]
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: phoenix-evaluators }
+{{- end }}

@@ -262,6 +262,8 @@ With `phoenix` as the trace store the Platform also sets up what an evaluation n
 - **The project is `kagent`.** The OTel Collector files every span under the Phoenix project `kagent`, named after the namespace the agents live in (`observability.phoenix.project` in `apps/values.yaml`). Open `http://phoenix.localhost:8080/projects`.
 - **Phoenix can call the models.** A custom provider named `agentgateway` (Phoenix: Settings, AI Providers) sends the Phoenix playground and LLM judges through agentgateway, with Phoenix's own virtual key. Its model list is the default model and each extra provider's model. It is made as code, like the Langfuse connection: a ConfigMap with the request and a Job that sends it to Phoenix's API after each sync (`components/agents/templates/phoenix-llm-provider.yaml`). Phoenix holds no provider key.
 - **`evals-agent` sets up evaluations.** Ask it in the kagent UI, for example: "Add an LLM judge named answers-question: does the reply answer the user's last message, labels yes and no." It looks at real spans, proposes the evaluation, waits for your yes, creates it through Phoenix's tool server, and tells you what it could verify. It writes two kinds: a code evaluator (a Python function in Phoenix's sandbox) and an LLM judge (a prompt on a model of the `agentgateway` provider).
+- **Seven default evaluators are installed.** They score every agent's turns from the first one: four code evaluators (`answer_substance`: the final answer has real text; `session_turn_integrity`: the turn belongs to a Session and has a user message; `tool_call_failed`: a tool answered with an error; `model_call_outcome`: a model call through the gateway ended `ok`, `truncated` or `failed`) and two LLM judges with their prompts (`answers_question`: does the reply answer the user's last message; `follows_instructions`: does the reply stay within the agent's system prompt). They are files in Git (`components/agents/files/phoenix-evaluators/`, listed in `components/agents/values.yaml` under `phoenixEvaluators`), and a Job brings them back after every sync (`components/agents/templates/phoenix-evaluators.yaml`), so they survive a new Phoenix volume. A judge costs one model call for each answer it scores, so the judges score one answer in ten; change the rate, or switch one off, in Phoenix (Evaluators), and that stays. To change a judge's prompt or an evaluator's code for good, edit the file and run `task push`. The agents `claude` and `pi-go` run on Harnesses that send no spans of their own. For them the gateway writes the prompt and the answer of every model call on its own span, and a third judge, `harness_answers_question`, scores their final answers there with the same prompt as `answers_question`; `model_call_outcome` scores them too. The other evaluators do not see these two agents.
+- **`evals-agent` can improve them.** It reads Phoenix's own skills on demand (finding failure patterns, checking a judge against your labels, comparing experiments). Ask, for example: "Can we trust the judge answers_question? Tell me what you need from me."
 
 What to know:
 
@@ -361,7 +363,7 @@ The two listeners have different ports on purpose: kagent gives an agent one cre
 | OpenAI | `openai` | `OPENAI_API_KEY` | `gpt-5.4-mini` | OpenAI's own |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY` | `claude-haiku-5-5` | Anthropic's own |
 | Google AI Studio | `gemini` | `GEMINI_API_KEY` | `gemini-2.5-flash` | Google's own |
-| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | `openai/gpt-oss-120b` | `openrouter.ai`, path prefix `/api/v1` |
+| OpenRouter | `openrouter` | `OPENROUTER_API_KEY` | `meta/muse-ember-1.1:free` | `openrouter.ai`, path prefix `/api/v1` |
 
 The table is `model.providers` in `apps/values.yaml`. Ollama Cloud has no free tier (the cheapest plan is $20 a month); the other four bill per use.
 
@@ -386,7 +388,7 @@ Observed 2026-12-07 on the running kind cluster `platform` (macOS arm64), one sh
 | OpenAI | the route reached OpenAI; the test account had no credits (HTTP 429 `insufficient_quota`): an answer was **not** observed |
 | Anthropic | the route reached Anthropic; the test key was invalid (HTTP 401 `invalid x-api-key`): an answer was **not** observed |
 
-The default model IDs of OpenAI, Google and OpenRouter were seen in each provider's model list on 2026-12-07; `claude-haiku-5-5` was not checked. The full install test was not re-run after this change; its last run (50 PASS) used Ollama Cloud.
+The default model IDs of OpenAI and Google were seen in each provider's model list on 2026-12-07, OpenRouter's (`meta/muse-ember-1.1:free`) on 2026-12-13; `claude-haiku-5-5` was not checked. The full install test was not re-run after this change; its last run (50 PASS) used Ollama Cloud.
 
 ### More than one provider
 

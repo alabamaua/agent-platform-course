@@ -359,6 +359,11 @@ elif [[ "$obs_provider" == phoenix ]]; then
   projects="$(curl -fsS --max-time 10 "http://phoenix.localhost:$PORT/v1/projects" 2>/dev/null | jq -r '[.data[].name] | join(",")' 2>/dev/null)"
   [[ "$code" == 200 && "$projects" == *default* ]] && record PASS 5c-phoenix-host "Phoenix answers at phoenix.localhost (UI HTTP 200, projects: $projects)" ||
     record FAIL 5c-phoenix-host "UI HTTP $code, projects: ${projects:-none}"
+  # The default evaluators (components/agents, phoenix-evaluators.yaml): each one attached to the traces project.
+  attached="$(curl -fsS --max-time 10 "http://phoenix.localhost:$PORT/v1/projects/kagent/evaluators?limit=1000" 2>/dev/null | jq -r '[.data[].name] | sort | join(",")' 2>/dev/null)"
+  missing=""; for e in answer_substance session_turn_integrity tool_call_failed model_call_outcome answers_question follows_instructions harness_answers_question; do [[ ",$attached," == *",$e,"* ]] || missing+="$e "; done
+  [[ -z "$missing" ]] && record PASS 5c-phoenix-evaluators "project kagent has the default evaluators ($attached)" ||
+    record FAIL 5c-phoenix-evaluators "missing on project kagent: ${missing}(Job phoenix-evaluators in observability; attached: ${attached:-none})"
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://langfuse.localhost:$PORT/")"
   [[ "$code" == 404 ]] && record PASS 5c-one-store "no route langfuse.localhost (HTTP 404): Phoenix is the only trace store" || record FAIL 5c-one-store "langfuse.localhost answers HTTP $code"
 else
@@ -451,13 +456,15 @@ else
       phoenix)
         # Phoenix groups the spans of a kagent Session under the Session id: the Session's trace must hold
         # the agent's span and the gateway's span of the model call.
+        # The Session and its trace's spans are asked for by id: the lists return 100 Sessions, oldest first,
+        # and the newest 1000 spans, so on a Platform with more than that this chat was not among them.
         px="http://phoenix.localhost:$PORT"; n=0; names=""
         # The project the collector files every span under (observability.phoenix.project, apps/values.yaml).
         px_project="$(k get application platform -n argocd -o json 2>/dev/null | jq -r '[.spec.source.helm.parameters[]? | select(.name == "observability.phoenix.project") | .value][0] // "kagent"')"
         for _ in $(seq 1 12); do
-          tid="$(curl -fsS --max-time 10 "$px/v1/projects/$px_project/sessions?limit=100" 2>/dev/null | jq -r --arg s "$sid" '[.data[] | select(.session_id == $s) | .traces[].trace_id][0] // empty' 2>/dev/null)"
+          tid="$(curl -fsS --max-time 10 "$px/v1/sessions/$sid" 2>/dev/null | jq -r '.data.traces[0].trace_id // empty' 2>/dev/null)"
           if [[ -n "$tid" ]]; then
-            names="$(curl -fsS --max-time 10 "$px/v1/projects/$px_project/spans?limit=1000" 2>/dev/null | jq -r --arg t "$tid" '[.data[] | select(.context.trace_id == $t) | .name] | unique | join("; ")' 2>/dev/null)"
+            names="$(curl -fsS --max-time 10 "$px/v1/projects/$px_project/spans?trace_id=$tid&limit=1000" 2>/dev/null | jq -r --arg t "$tid" '[.data[] | select(.context.trace_id == $t) | .name] | unique | join("; ")' 2>/dev/null)"
             n="$(grep -c 'POST /v1/chat/completions' <<<"$names")"
           fi
           [[ "${n:-0}" -gt 0 ]] && break; sleep 5; done

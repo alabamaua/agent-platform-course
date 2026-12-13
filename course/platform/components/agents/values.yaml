@@ -34,7 +34,101 @@ phoenixLlmProvider:
   name: agentgateway
   baseUrl: http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1
   models: []
-# Set by the app-of-apps from platform-lock.json (images.tools): the image of the two Jobs above.
+# Phoenix's default evaluators (templates/phoenix-evaluators.yaml), only with observability.provider phoenix.
+# Phoenix runs each on every new span of the traces project that matches "filter", for every agent, and
+# writes its label as an annotation named after the evaluator. "labels" are the allowed answers, each with
+# a score; "direction" says whether a high score is good (MAXIMIZE) or bad (MINIMIZE); "sampling" is the
+# share of matching spans that are scored (1 is all). Names: lower case letters, digits, hyphen, underscore.
+#   type code: the Python function evaluate() in files/phoenix-evaluators/<name>.py. No model call.
+#   type llm:  a judge. Its prompt is files/phoenix-evaluators/<name>.system.md (the criterion) and
+#              <name>.user.md (the data, as variables in double curly braces). It runs on the first
+#              model of the provider above, through agentgateway.
+#              "mapping" says where each variable of the prompt comes from in the span. The agents here
+#              write a turn's text to the span attributes gen_ai.input.messages, gen_ai.output.messages
+#              and gen_ai.system_instructions. Phoenix's own input and output are empty for some agents
+#              and hold only the model's name for others, so a judge on those calls most answers wrong.
+#              A judge costs one model call for every span it scores. The judges here score one answer
+#              in ten (sampling 0.1): at 1, two judges triple the model calls of every chat turn, health
+#              pings included. Raise it in Phoenix for a while when you study one agent.
+#              "promptFrom" names another judge whose two prompt files this one uses.
+# To add one: the file or files and an entry here.
+phoenixEvaluators:
+  enabled: true
+  # The sandbox Phoenix runs the code in (Phoenix: Settings, Sandboxes).
+  sandbox: default-monty-python
+  evaluators:
+    # The agent's final answer has real text (40 characters or more).
+    - name: answer_substance
+      description: True when the agent's final answer carries real text (>= 40 chars). Handles both nested and dotted-flat attribute shapes, and JSON-string message arrays.
+      target: SPAN
+      filter: "span_kind == 'LLM' and 'generate_content' in name and attributes['llm']['finish_reason'] == 'stop'"
+      direction: MAXIMIZE
+      labels: [{ label: "true", score: 1 }, { label: "false", score: 0 }]
+    # The final LLM span of a turn belongs to a Session and its input has a user message.
+    - name: session_turn_integrity
+      description: True when the turn's final LLM span carries a session id and its input carries at least one user message. Handles nested and dotted-flat attribute shapes and JSON-string message arrays.
+      target: SPAN
+      filter: "span_kind == 'LLM' and 'generate_content' in name and attributes['llm']['finish_reason'] == 'stop'"
+      direction: MAXIMIZE
+      labels: [{ label: "true", score: 1 }, { label: "false", score: 0 }]
+    # A tool call whose answer carries an error.
+    - name: tool_call_failed
+      description: True when a kagent execute_tool span's tool_response payload contains an error. Handles nested and dotted-flat attribute shapes and JSON-string payloads.
+      target: SPAN
+      filter: "span_kind == 'TOOL' and 'execute_tool' in name"
+      direction: MINIMIZE
+      labels: [{ label: "true", score: 1 }, { label: "false", score: 0 }]
+    # Every model call that went through agentgateway, whichever agent or Harness made it. This is the only
+    # evaluator that also sees the agents claude and pi-go: their Harnesses send no spans of their own, so
+    # the gateway's span of the model call is all Phoenix has of them, and it carries no text.
+    - name: model_call_outcome
+      description: The outcome of one model call through agentgateway. failed when the provider answered HTTP 400 or more, truncated when the answer was cut at the token limit, else ok.
+      target: SPAN
+      filter: "span_kind == 'LLM' and 'POST /v1/' in name"
+      direction: MAXIMIZE
+      labels: [{ label: "ok", score: 1 }, { label: "truncated", score: 0.5 }, { label: "failed", score: 0 }]
+    # A judge: does the agent's final answer answer the user's last message?
+    - name: answers_question
+      type: llm
+      description: LLM judge. Yes when the agent's final answer addresses the user's last message.
+      target: SPAN
+      sampling: 0.1
+      filter: "span_kind == 'LLM' and 'generate_content' in name and attributes['llm']['finish_reason'] == 'stop'"
+      direction: MAXIMIZE
+      labels: [{ label: "yes", score: 1 }, { label: "no", score: 0 }]
+      mapping:
+        system: metadata.attributes.gen_ai.system_instructions
+        input: metadata.attributes.gen_ai.input.messages
+        output: metadata.attributes.gen_ai.output.messages
+    # The same criterion for the two agents whose Harnesses send no spans of their own, on the gateway's span
+    # of their model call (components/agentgateway, tracing.yaml writes the prompt and the answer on it).
+    # claude is the only caller of /v1/messages; pi-go is recognised by the first words of its system prompt.
+    # Sampling is 1: these agents answer rarely, and this is the only evaluator that reads their text.
+    # The judges' own calls also pass the gateway: a filter that matched them would judge its own verdicts.
+    - name: harness_answers_question
+      type: llm
+      description: LLM judge for the agents claude and pi-go, on the gateway's span of the model call. Yes when the final answer addresses the user's last message.
+      target: SPAN
+      filter: "span_kind == 'LLM' and ((name == 'POST /v1/messages' and attributes['llm']['finish_reason'] == 'end_turn') or (name == 'POST /v1/chat/completions' and attributes['llm']['finish_reason'] == 'stop' and 'You are pi-go' in attributes['gen_ai']['input']['messages']))"
+      direction: MAXIMIZE
+      labels: [{ label: "yes", score: 1 }, { label: "no", score: 0 }]
+      mapping:
+        input: metadata.attributes.gen_ai.input.messages
+        output: metadata.attributes.gen_ai.output.messages
+    # A judge: does the final answer stay within the agent's own system prompt?
+    - name: follows_instructions
+      type: llm
+      description: LLM judge. Yes when the agent's final answer stays within the role and rules of its system prompt.
+      target: SPAN
+      sampling: 0.1
+      filter: "span_kind == 'LLM' and 'generate_content' in name and attributes['llm']['finish_reason'] == 'stop'"
+      direction: MAXIMIZE
+      labels: [{ label: "yes", score: 1 }, { label: "no", score: 0 }]
+      mapping:
+        system: metadata.attributes.gen_ai.system_instructions
+        input: metadata.attributes.gen_ai.input.messages
+        output: metadata.attributes.gen_ai.output.messages
+# Set by the app-of-apps from platform-lock.json (images.tools): the image of the Jobs above.
 toolsImage: ""
 # Monitor agents (templates/monitors.yaml): one read-only agent per upstream project, on the GitHub MCP
 # server. Rendered only when githubMcp.enabled (bootstrap.sh found GITHUB_TOKEN). "pinned" is set by the
