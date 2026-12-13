@@ -18,6 +18,7 @@ Status: `observed` on 2026-12-13 on an existing cluster (macOS arm64), not from 
 | The text of a model call on the gateway's span | `components/agentgateway/templates/tracing.yaml` (`gen_ai.input.messages`, `gen_ai.output.messages`) |
 | The agent that works on evaluations | `components/agents/templates/evals-agent.yaml` |
 | The check | `5c-phoenix-evaluators` in `course/Day1/labs/e2e/test-day1-install.sh` |
+| A test set with known labels for the judges | `scripts/judge-test-set.py` in this skill |
 
 The defaults: `answer_substance`, `session_turn_integrity`, `tool_call_failed`, `model_call_outcome` (code); `answers_question`, `follows_instructions`, `harness_answers_question` (judges).
 
@@ -46,8 +47,19 @@ So: change code, prompts, filters and mappings in Git and run `task push`; switc
 
 1. **Measure before changing.** Raise the judge's sampling to 1 in Phoenix for a few minutes, produce turns (`task health` pings every agent; `task chat AGENT=<name> TASK=...`), then set it back.
 2. **Ask `evals-agent` for an error analysis.** It loads Phoenix's skills through its tools `load_skill` and `load_skill_reference` (`phoenix-error-analysis`, `phoenix-evals`, `phoenix-judge-alignment`, `phoenix-experiments`). A request that worked: "Do a small error analysis of the judge `<name>`: its 20 most recent labels, the `no` labels first; say how many were right, the groups of wrong labels with counts, and one change to the prompt file. Change nothing and do not ask me a question." It reads the spans, writes span notes, and names the file to edit. It cannot change a default for good, by design (rule 1).
-3. **Edit the file, `task push`, wait for the Job**, then measure again on new turns. Old labels are not rewritten.
-4. **Trust needs human labels.** Annotate a sample in the Phoenix UI, then ask `evals-agent` to compare them with the judge's labels (`phoenix-judge-alignment`). No human labels existed on 2026-12-13.
+3. **Run the test set before and after a prompt change**: replies with a known label (good ones, and the failures live traffic rarely has: off topic, empty, cut off, a wrong verdict, a broken rule) through the prompt files and the judges' model. It needs no sync, so a prompt is tested before it is pushed. Add a case for every wrong label you find.
+
+   ```sh
+   C="--context kind-platform"; umask 077
+   kubectl $C -n observability get secret phoenix-llm-provider -o jsonpath='{.data.secret-key}' | base64 -d > "$TMPDIR/judge-key"
+   kubectl $C -n agentgateway-system port-forward svc/agentgateway-proxy 18099:"$(kubectl $C -n agentgateway-system get svc agentgateway-proxy -o jsonpath='{.spec.ports[0].port}')" &
+   .claude/skills/phoenix-evaluators-platform/scripts/judge-test-set.py course/platform/components/agents/files/phoenix-evaluators "$TMPDIR/judge-key" http://localhost:18099/v1/chat/completions
+   kill %1; rm "$TMPDIR/judge-key"
+   ```
+
+   On 2026-12-13: `answers_question` 14 of 14, `harness_answers_question` 9 of 9, `follows_instructions` 11 to 13 of 13 over three runs. Every miss was a model call that returned no tool call (in Phoenix such a call scores nothing), not a wrong label. The labels are a reviewer's, and the sets are small: a smoke test, not an error rate.
+4. **Edit the file, `task push`, wait for the Job**, then measure again on new turns. Old labels are not rewritten.
+5. **Trust needs human labels.** Annotate a sample in the Phoenix UI, then ask `evals-agent` to compare them with the judge's labels (`phoenix-judge-alignment`). No human labels existed on 2026-12-13.
 
 Three rounds were run that day. `answers_question`: 71 "no" of 119 labels with Phoenix's own `output`; 7 of 48 after the mapping and a first workflow-step rule; 0 of 45 once it also got the system prompt. `follows_instructions`: 4 wrong "no" of 20 labels read, all from one fragment of a streamed reply; after the rule, 4 "no" of 32, all right (the Writer of `writer-critics` breaks its own length rule).
 
