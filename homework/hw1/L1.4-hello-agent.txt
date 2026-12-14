@@ -1,0 +1,11 @@
+kubectl --context kind-platform get agent hello -n kagent
+NAME    READY   AGE
+hello   True    4m3s
+
+
+kubectl ate get actors -a kagent --context kind-platform
+
+Warning: no --token-file given; acting as the shared identity system:serviceaccount:ate-system:ate-client rather than as yourself. Pass --token-file to act as yourself.
+ATESPACE   NAME                                           TEMPLATE                    STATE                   WORKER POD   WORKER IPS   VERSION   AGE
+kagent     session-01a275ff-42a1-799d-9595-53e54e90ce34   kagent/hello-496e8b206f2b   ACTOR_STATE_SUSPENDED   <none>                    9         9m22s
+kagent     session-01a27602-ad73-7251-99f8-a9dafdf9e4ed   kagent/hello-496e8b206f2b   ACTOR_STATE_SUSPENDED   <none>                    5         5m38s

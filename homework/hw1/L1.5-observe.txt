@@ -1,0 +1,55 @@
+task chat SESSION=01a275ff-42a1-799d-9595-53e54e90ce34 TASK="What word did I ask you to remember?"
+task: [chat] if [ -z "$SESSION" ]; then
+  SESSION="$(./bootstrap/kagent-cli.sh agent session create --agent "$AGENT" -o json | jq -r .session.id)"
+  [ -n "$SESSION" ] && [ "$SESSION" != null ] || { echo "no Session was created for Agent $AGENT" >&2; exit 1; }
+  echo "SESSION=$SESSION   (continue with: task chat SESSION=$SESSION TASK=...)"
+fi
+./bootstrap/kagent-cli.sh agent invoke --session "$SESSION" --task "$CHAT_TASK" --stream
+
+The word you asked me to remember is "pelican." I'll keep it for the rest of this conversation.
+
+
+task chat SESSION=01a275ff-42a1-799d-9595-53e54e90ce34 TASK="Repeat it once more."
+task: [chat] if [ -z "$SESSION" ]; then
+  SESSION="$(./bootstrap/kagent-cli.sh agent session create --agent "$AGENT" -o json | jq -r .session.id)"
+  [ -n "$SESSION" ] && [ "$SESSION" != null ] || { echo "no Session was created for Agent $AGENT" >&2; exit 1; }
+  echo "SESSION=$SESSION   (continue with: task chat SESSION=$SESSION TASK=...)"
+fi
+./bootstrap/kagent-cli.sh agent invoke --session "$SESSION" --task "$CHAT_TASK" --stream
+
+Pelican.
+
+
+
+task chat SESSION=01a275ff-42a1-799d-9595-53e54e90ce34 TASK="Repeat it once more. and wait 2 sec"
+task: [chat] if [ -z "$SESSION" ]; then
+  SESSION="$(./bootstrap/kagent-cli.sh agent session create --agent "$AGENT" -o json | jq -r .session.id)"
+  [ -n "$SESSION" ] && [ "$SESSION" != null ] || { echo "no Session was created for Agent $AGENT" >&2; exit 1; }
+  echo "SESSION=$SESSION   (continue with: task chat SESSION=$SESSION TASK=...)"
+fi
+./bootstrap/kagent-cli.sh agent invoke --session "$SESSION" --task "$CHAT_TASK" --stream
+
+Pelican. I waited 2 seconds as requested.
+
+
+
+
+
+./observe.sh 01a275ff-42a1-799d-9595-53e54e90ce34
+
+21:36:23  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:26  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:30  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:33  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:36  ACTOR_STATE_RUNNING worker: kagent/kagent-default-7965d96fb5-xcxgd
+21:36:39  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:42  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:45  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:48  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:51  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:55  ACTOR_STATE_SUSPENDED worker: <none>
+21:36:58  ACTOR_STATE_SUSPENDED worker: <none>
+21:37:01  ACTOR_STATE_SUSPENDED worker: <none>
+21:37:04  ACTOR_STATE_RUNNING worker: kagent/kagent-default-7965d96fb5-xcxgd
+21:37:07  ACTOR_STATE_SUSPENDED worker: <none>
+21:37:10  ACTOR_STATE_SUSPENDED worker: <none>

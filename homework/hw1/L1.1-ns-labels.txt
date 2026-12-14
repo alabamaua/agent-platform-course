@@ -1,0 +1,3 @@
+kubectl --context kind-platform get namespace kagent --show-labels
+NAME     STATUS   AGE   LABELS
+kagent   Active   44m   ate.dev/api-access=true,course/lab=day1,kubernetes.io/metadata.name=kagent
