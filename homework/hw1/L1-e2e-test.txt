@@ -1,0 +1,108 @@
+task test
+task: [test] CLUSTER=platform REUSE=1 ../Day1/labs/e2e/test-day1-install.sh
+
+==> 0 preflight
+  date: 2026-12-14 21:45:28 EET
+  host: Darwin 27.2.0 arm64
+  docker: server 29.10.1, 11 CPUs, 16787484672 bytes RAM
+  kind: kind v0.33.0 go1.27.1 darwin/arm64
+  kubectl: Client Version: v1.37.1
+  kagent CLI: {"build_date":"2026-11-12","git_commit":"558e3d7","kagent_version":"1.0.1"}
+  OLLAMA_API_KEY: not set; ENV_FILE: none
+  disk free: 20Gi
+  PASS  0-preflight                  tools present; Docker 15 GiB
+  PASS  0-kind-version               v0.33.0
+
+==> 1 bootstrap (course/platform/bootstrap/bootstrap.sh)
+  INFO  1-bootstrap                  REUSE=1: bootstrap not run, testing the existing cluster
+  INFO  1-kubernetes                 node v1.37.0
+  PASS  1-podcert-apis               clustertrustbundles and podcertificaterequests are served
+  PASS  1-proxy-arp                  net.ipv4.conf.all.proxy_arp=1 on every node
+
+==> 2 ArgoCD sync (up to 1500s)
+  PASS  2-sync                       26 Applications Synced and Healthy, 1s after the test started
+  INFO  2-waves                      w-1: namespaces | w0: agentgateway-crds,cert-manager,cnpg-operator,gateway-api-crds,kagent-crds,keycloak-operator,metrics-server,substrate-crds | w1: sso-secrets,substrate-bootstrap | w2: phoenix,postgres,substrate-podcert | w3: trust-bundle-gate | w4: substrate-atelet | w5: keycloak,substrate | w6: agentgateway,kagent,observability | w7: agentgateway-routes,harnesses,ingress,otel-collector | w8: agents
+
+==> 3 Agent Substrate
+  PASS  3-ca-pools                   5 CA pools, the JWT pool and actor-id-ca-certs exist
+  PASS  3-api-authentication         ConfigMap ate-api-authentication carries the cluster issuer
+  PASS  3-trust-bundles              3 live pod-certificate trust bundles
+  PASS  3-deploy-ate-api-server      available
+  PASS  3-deploy-ate-controller      available
+  PASS  3-deploy-ate-idp-server      available
+  PASS  3-deploy-atenet-router       available
+  PASS  3-deploy-atenet-egress       available
+  PASS  3-deploy-k8s-credential-provider available
+  PASS  3-deploy-rustfs              available
+  PASS  3-atelet                     DaemonSet rolled out
+  PASS  3-podcert-controller         available
+  PASS  3-bucket                     Job rustfs-bucket-init completed (bucket ate-snapshots)
+  INFO  3-atelet-owner               substrate-atelet:apps/DaemonSet:ate-system/atelet
+
+==> 4 PostgreSQL on CloudNativePG
+  PASS  4-cluster-kagent-pg          Cluster in healthy state
+  PASS  4-cluster-substrate-pg       Cluster in healthy state
+  PASS  4-cluster-keycloak-pg        Cluster in healthy state
+  PASS  4-connection-secrets         4 connection Secrets exist
+  PASS  4-no-bundled-postgres        no bundled postgres pod: every database is a CloudNativePG Cluster
+
+==> 5 kagent and agentgateway
+  PASS  5-deploy-kagent-controller   available
+  PASS  5-deploy-kagent-ui           available
+  PASS  5-workerpool                 kagent-default has 1 ready worker(s)
+  PASS  5-harnesses                  claude-default codex-default kagent-default workflow
+  PASS  5-modelconfig                default-model-config calls http://agentgateway-proxy.agentgateway-system.svc.cluster.local/v1
+  PASS  5-gateway                    Gateway agentgateway-proxy is Programmed
+  PASS  5-model                      AgentgatewayModel default is Accepted
+  PASS  5-virtual-keys               AgentgatewayPolicy virtual-keys Accepted
+  PASS  5-gateway-closed             no key: HTTP 401 for models and for MCP; with a virtual key: /v1/models HTTP 200
+  PASS  5-mcp-through-gateway        RemoteMCPServers kagent-tools, kagent-api-tools, phoenix, argocd and workflow-validator discovered their tools through http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/kagent-tools
+  PASS  5-agent-builder              Agent agent-builder is Ready (kagent-tools, kagent-api-tools and phoenix as tools)
+  PASS  5-default-agents             Agents k8s-agent (components/agents/custom), llm-router and writer-critics (Demo Workflows) are Ready
+  INFO  5-monitor-agents             the GitHub MCP server is not installed (GITHUB_TOKEN is not set): no monitor agents
+  PASS  5-agent-builder-gitops       agent-builder has no cluster-writing tool; it has the Gitea and Argo CD tools
+  INFO  5-pi-go-agent                the pi-go Harness is not installed (HARNESS_PI_GO is not set)
+  PASS  5-gitea-mcp                  RemoteMCPServer gitea through agentgateway: Discovered 48 MCP tools
+
+==> 5b Keycloak, SSO and the UIs on http://<name>.localhost:8080
+  PASS  5b-keycloak                  Keycloak is Ready
+  PASS  5b-realm                     realm import is Done
+  PASS  5b-ingress                   Gateway platform-ingress is Programmed
+  PASS  5b-issuer                    http://keycloak.localhost:8080/realms/platform answers from the host
+  PASS  5b-kagent-closed             kagent API without a session: HTTP 403
+  PASS  5b-agentgateway-closed       agentgateway UI without a session: HTTP 302 to Keycloak
+  PASS  5b-sso-kagent                signed in to the kagent UI as learner; the API answers with the session
+  PASS  5b-sso-agentgateway          signed in to the agentgateway UI as learner
+  PASS  5b-sso-argocd                ArgoCD through Dex and Keycloak: learner@platform.localhost, groups ["platform-admins"], sees 27 Applications
+  PASS  5b-gitea                     the Platform repo is readable at gitea.localhost
+  PASS  5b-realm-bruteforce          realm platform locks accounts after repeated failures
+  PASS  5b-realm-no-signup           realm platform has no self-registration
+
+==> 5c observability
+  PASS  5c-collector                 OTel Collector available
+  PASS  5c-phoenix                   Phoenix available
+  PASS  5c-phoenix-host              Phoenix answers at phoenix.localhost (UI HTTP 200, projects: kagent,default)
+  PASS  5c-phoenix-evaluators        project kagent has the default evaluators (answer_substance,answers_question,follows_instructions,harness_answers_question,model_call_outcome,session_turn_integrity,tool_call_failed)
+  PASS  5c-one-store                 no route langfuse.localhost (HTTP 404): Phoenix is the only trace store
+  PASS  5c-trace-mcp                 RemoteMCPServer phoenix (http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/phoenix): 167 tools, among them getSpans
+  PASS  5c-trace-mcp-agent           agent-builder has the tool server phoenix
+  PASS  5c-tools-tracing             kagent-tools sends spans to the OTel Collector
+  PASS  5c-gateway-tracing           AgentgatewayPolicy tracing Accepted
+  INFO  5c-node-memory               node memory with the trace store phoenix: 8620Mi
+
+==> 6 test Agent (up to 900s for the golden snapshot)
+  PASS  6-agent-ready                Agent e2e-hello Ready in 7s: ActorTemplate golden snapshot is ready
+  PASS  6-session                    Session created; a Substrate Actor started from the golden snapshot
+  INFO  6-provider                   model provider: anthropic, model claude-haiku-5-5
+  PASS  6-chat                       reply contains PONG-DAY1 (model reached through agentgateway)
+  PASS  6-trace                      Phoenix holds the gateway span for /v1/chat/completions in trace 756e01ec44cf090641bcca98f6f712c7 of this Session
+  PASS  6-trace-linked               one trace holds the agent's and the gateway's spans: HTTP POST; POST /v1/chat/completions; POST api.anthropic.com:443; a2a.request; generate_content claude-haiku-5-5; invoke_agent e2e_hello; lf.a2a.v1.A2AService/SendMessage
+
+==> 7 evidence
+  PASS  7-pods                       every pod is Running or Completed
+  INFO  7-footprint                  node memory 8.516GiB / 15.63GiB; Docker disk used (all containers) 61G
+  INFO  7-duration                   29s from bootstrap to here
+
+PASS 64  FAIL 0  SKIP 0  WARN 0
+
+cluster platform kept (context kind-platform)

@@ -1,0 +1,59 @@
+# Phoenix (http://phoenix.localhost:8080, project kagent): traces of the L1.4 Session
+# fetched 2026-12-14 with the Phoenix REST API
+
+curl -s http://phoenix.localhost:8080/v1/sessions/01a275ff-42a1-799d-9595-53e54e90ce34 | jq ...
+
+session.id: 01a275ff-42a1-799d-9595-53e54e90ce34
+turns (one trace per turn): 11
+
+TRACE_ID                           START (UTC)     END (UTC)       DURATION
+4c1b90ab632f89175467821c9f2d9857   19:19:53.447    19:19:55.166    1719 ms
+c13843bd2c88f077992aa4892770b2de   19:19:55.840    19:19:57.332    1491 ms
+552ab332d7d93058ccccb41783a9e04b   19:23:22.535    19:23:24.060    1524 ms
+0d6f02bb408f447d3773bece6cb0649f   19:32:40.837    19:32:42.964    2127 ms
+bca2d5cac9d314707972eda83d685e2b   19:34:17.250    19:34:18.641    1391 ms
+ff9a966d4264c10f725001ddc2e65796   19:34:39.837    19:34:41.216    1379 ms
+822d0708d7c458099327c808c6f4cfb1   19:34:52.773    19:34:53.749    975 ms
+7d18320f07f94ac41ad1d4ee369f4797   19:35:22.611    19:35:24.297    1685 ms
+7fbacb30290fa1de70db0ae187720087   19:36:35.539    19:36:37.040    1501 ms
+6d3c00d7a04b6a3ceaf1e1ad841222be   19:36:48.969    19:36:49.952    983 ms
+187cfc7a1ccc6f410e6343b1833df8cb   19:37:02.518    19:37:06.862    4344 ms
+
+== trace 4c1b90ab632f89175467821c9f2d9857  -- chat.sh, message 1 ("who are you")
+curl -s 'http://phoenix.localhost:8080/v1/projects/kagent/spans?trace_id=4c1b90ab632f89175467821c9f2d9857&limit=1000'
+START (UTC)   KIND     NAME                                           DETAIL
+19:19:53.447  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:19:53.679  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:19:54.067  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:19:54.071  UNKNOWN  a2a.request                                    
+19:19:54.160  AGENT    invoke_agent hello                             session.id=01a275ff-42a1-799d-9595-53e54e90ce34
+19:19:54.161  LLM      generate_content claude-haiku-5-5              
+19:19:54.177  UNKNOWN  HTTP POST                                      
+19:19:54.277  LLM      POST /v1/chat/completions                      gateway=agentgateway-system/agentgateway-proxy listener=llm model=claude-haiku-5-5 tokens=2195/75 ttft=526ms duration=828ms cost=$0.0002570
+19:19:54.293  UNKNOWN  POST api.anthropic.com:443                     http.status=200
+
+== trace c13843bd2c88f077992aa4892770b2de  -- chat.sh, message 2 (remember "pelican")
+curl -s 'http://phoenix.localhost:8080/v1/projects/kagent/spans?trace_id=c13843bd2c88f077992aa4892770b2de&limit=1000'
+START (UTC)   KIND     NAME                                           DETAIL
+19:19:55.840  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:19:55.852  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:19:55.856  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:19:55.857  UNKNOWN  a2a.request                                    
+19:19:55.871  AGENT    invoke_agent hello                             session.id=01a275ff-42a1-799d-9595-53e54e90ce34
+19:19:55.872  LLM      generate_content claude-haiku-5-5              
+19:19:55.872  UNKNOWN  HTTP POST                                      
+19:19:55.875  LLM      POST /v1/chat/completions                      gateway=agentgateway-system/agentgateway-proxy listener=llm model=claude-haiku-5-5 tokens=2282/214 ttft=1209ms duration=1428ms cost=$0.0003352
+19:19:55.876  UNKNOWN  POST api.anthropic.com:443                     http.status=200
+
+== trace 7fbacb30290fa1de70db0ae187720087  -- L1.5: "What word did I ask you to remember?"
+curl -s 'http://phoenix.localhost:8080/v1/projects/kagent/spans?trace_id=7fbacb30290fa1de70db0ae187720087&limit=1000'
+START (UTC)   KIND     NAME                                           DETAIL
+19:36:35.539  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:36:35.575  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:36:35.977  UNKNOWN  lf.a2a.v1.A2AService/SendStreamingMessage      
+19:36:35.978  UNKNOWN  a2a.request                                    
+19:36:36.075  AGENT    invoke_agent hello                             session.id=01a275ff-42a1-799d-9595-53e54e90ce34
+19:36:36.075  LLM      generate_content claude-haiku-5-5              
+19:36:36.076  UNKNOWN  HTTP POST                                      
+19:36:36.093  LLM      POST /v1/chat/completions                      gateway=agentgateway-system/agentgateway-proxy listener=llm model=claude-haiku-5-5 tokens=2580/78 ttft=792ms duration=902ms cost=$0.000297
+19:36:36.097  UNKNOWN  POST api.anthropic.com:443                     http.status=200
