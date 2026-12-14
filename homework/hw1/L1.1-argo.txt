@@ -1,0 +1,38 @@
+task watch
+
+task: [watch] kubectl --context kind-platform get applications -n argocd -w
+NAME                  SYNC STATUS   HEALTH STATUS
+agentgateway          Synced        Healthy
+agentgateway-crds     Synced        Healthy
+agentgateway-routes   Synced        Healthy
+agents                Synced        Healthy
+cert-manager          Synced        Healthy
+cnpg-operator         Synced        Healthy
+gateway-api-crds      Synced        Healthy
+harnesses             Synced        Healthy
+ingress               Synced        Healthy
+kagent                Synced        Healthy
+kagent-crds           Synced        Healthy
+keycloak              Synced        Healthy
+keycloak-operator     Synced        Healthy
+metrics-server        Synced        Healthy
+namespaces            Synced        Healthy
+observability         Synced        Healthy
+otel-collector        Synced        Healthy
+phoenix               Synced        Healthy
+platform              Synced        Healthy
+postgres              Synced        Healthy
+sso-secrets           Synced        Healthy
+substrate             Synced        Healthy
+substrate-atelet      Synced        Healthy
+substrate-bootstrap   Synced        Healthy
+substrate-crds        Synced        Healthy
+substrate-podcert     Synced        Healthy
+trust-bundle-gate     Synced        Healthy
+substrate-podcert     Synced        Healthy
+metrics-server        Synced        Healthy
+
+
+kubectl --context kind-platform get namespace kagent --show-labels
+NAME     STATUS   AGE   LABELS
+kagent   Active   44m   ate.dev/api-access=true,course/lab=day1,kubernetes.io/metadata.name=kagent

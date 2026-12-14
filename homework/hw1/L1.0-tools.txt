@@ -1,0 +1,18 @@
+./check-tools.sh 
+
+--- needed by the Production install ---
+docker      ok   Docker version 29.10.1, build c48360f
+kind        ok   kind v0.33.0 go1.27.1 darwin/arm64
+kubectl     ok   Client Version: v1.37.1
+git         ok   git version 2.54.0 (Apple Git-157)
+jq          ok   jq-1.7.1-apple
+curl        ok   curl 8.7.1 (x86_64-apple-darwin26.0) libcurl/8.7.1 (SecureTransport) LibreSSL/3.3.6 zlib/1.2.12 nghttp2/1.69.0
+--- needed for the labs ---
+go          ok   go version go1.27.5 darwin/arm64
+kubectl-ate ok   /Users/dev/.local/bin/kubectl-ate
+kagent      ok   {"build_date":"2026-11-12","git_commit":"558e3d7","kagent_version":"1.0.1"}
+--- optional ---
+task        ok   3.54.0
+helm        ok   v4.3.0+gbec5b06
+target: kind v0.33.0 | kubectl v1.37.x | go >= 1.27.5 | kubectl-ate v1.0.1 | kagent v1.0.1 | task v3.54.0
+port     8080 on 127.0.0.1 is in use (fine if your Platform cluster is already running)

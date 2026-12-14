@@ -1,0 +1,56 @@
+kubectl --context kind-platform get gateway,agentgatewaymodel,agentgatewaybackend,agentgatewaypolicy -n agentgateway-system
+NAME                                                   CLASS          ADDRESS   PROGRAMMED   AGE
+gateway.gateway.networking.k8s.io/agentgateway-proxy   agentgateway             True         41m
+gateway.gateway.networking.k8s.io/platform-ingress     agentgateway             True         41m
+
+NAME                                         MODEL MATCH   AGE
+agentgatewaymodel.agentgateway.dev/claude    claude-*      41m
+agentgatewaymodel.agentgateway.dev/default   *             41m
+
+NAME                                                          ACCEPTED   AGE
+agentgatewaybackend.agentgateway.dev/mcp-argocd               True       41m
+agentgatewaybackend.agentgateway.dev/mcp-gitea                True       41m
+agentgatewaybackend.agentgateway.dev/mcp-kagent-api           True       41m
+agentgatewaybackend.agentgateway.dev/mcp-kagent-tools         True       41m
+agentgatewaybackend.agentgateway.dev/mcp-phoenix              True       41m
+agentgatewaybackend.agentgateway.dev/mcp-workflow-validator   True       41m
+
+NAME                                               ACCEPTED   ATTACHED   AGE
+agentgatewaypolicy.agentgateway.dev/tracing        True       True       41m
+agentgatewaypolicy.agentgateway.dev/virtual-keys   True       True       41m
+
+
+
+kubectl --context kind-platform get modelconfig claude-model-config -n kagent -o yaml | sed -n '/^spec:/,/^status:/p'
+spec:
+  anthropic:
+    baseUrl: http://agentgateway-proxy.agentgateway-system.svc.cluster.local
+    cacheTTL: 5m
+    promptCaching: false
+  apiKeySecret: agentgateway-virtual-keys
+  apiKeySecretKey: claude
+  model: claude-haiku-5-5
+  provider: Anthropic
+  stream: true
+status:
+
+
+kubectl --context kind-platform get remotemcpservers -n kagent
+NAME                 PROTOCOL          URL                                                                                           ACCEPTED
+argocd               STREAMABLE_HTTP   http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/argocd               True
+gitea                STREAMABLE_HTTP   http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/gitea                True
+kagent-api           STREAMABLE_HTTP   http://kagent-controller.kagent.svc.cluster.local:8083/mcp                                    True
+kagent-api-tools     STREAMABLE_HTTP   http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/kagent-api           True
+kagent-tool-server   STREAMABLE_HTTP   http://kagent-tools.kagent.svc.cluster.local:8084/mcp                                         True
+kagent-tools         STREAMABLE_HTTP   http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/kagent-tools         True
+phoenix              STREAMABLE_HTTP   http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/phoenix              True
+workflow-validator   STREAMABLE_HTTP   http://agentgateway-proxy.agentgateway-system.svc.cluster.local:8080/mcp/workflow-validator   True
+
+
+
+./test.sh
+1. models, no key:        HTTP 401   (expect 401)
+2. MCP, no key:           HTTP 401   (expect 401)
+3. models, virtual key:   18 model names
+4. chat, virtual key, model claude-haiku-5-5:
+Hello there, friend. Welcome aboard!
